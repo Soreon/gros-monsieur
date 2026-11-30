@@ -13,6 +13,21 @@
 
   <title>Gros Monsieur</title>
 
+  <!-- Thème mémorisé appliqué avant le premier affichage : les modules JS sont
+       chargés en différé, sans ce script un utilisateur du thème clair verrait
+       un éclair sombre au lancement. js/theme.js prend ensuite le relais. -->
+  <script>
+    (function () {
+      try {
+        var theme = localStorage.getItem('gm-theme') || 'dark';
+        if (theme === 'auto') {
+          theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) { /* stockage indisponible : thème sombre par défaut */ }
+    })();
+  </script>
+
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="assets/icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/icons/icon-180.png">
@@ -55,7 +70,7 @@
     <!-- Toast notifications -->
     <div id="toast-container" class="toast-container" aria-live="assertive" aria-atomic="true"></div>
 
-    <!-- PWA Install banner (populated and shown by app.js) -->
+    <!-- PWA Install banner (populated and shown by js/install.js) -->
     <div id="install-banner" class="install-banner" role="complementary" aria-label="Installer l'application"></div>
 
   </div>
