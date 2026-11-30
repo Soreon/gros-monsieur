@@ -41,6 +41,9 @@ public class RestTimerService extends Service {
     public static final String EXTRA_SKIP_LABEL = "skipLabel";
     public static final String EXTRA_ADD_LABEL  = "addLabel";
 
+    /** Action d'un Intent qui demande au service de s'arrêter lui-même. */
+    public static final String ACTION_STOP = "com.soreon.grosmonsieur.TIMER_STOP";
+
     private static final String CHANNEL_ID = "gm_timer_fgs";
     private static final int    NOTIF_ID   = 1200;
 
@@ -59,10 +62,34 @@ public class RestTimerService extends Service {
         return null;
     }
 
+    /**
+     * Demande l'arrêt du décompte.
+     *
+     * L'arrêt passe par un Intent traité par le service plutôt que par
+     * stopService : si un startForegroundService vient d'être émis et que le
+     * service n'a pas encore appelé startForeground (affichage puis retrait à
+     * quelques millisecondes d'écart), stopService fait tuer l'appli par
+     * Android (« did not then call Service.startForeground() »). Les Intents,
+     * eux, sont livrés dans l'ordre : l'affichage d'abord, l'arrêt ensuite.
+     */
+    static void requestStop(Context context) {
+        Intent stop = new Intent(context, RestTimerService.class).setAction(ACTION_STOP);
+        try {
+            context.startService(stop);
+        } catch (Exception e) {
+            // startService refusé (appli en arrière-plan sans service actif)
+            context.stopService(new Intent(context, RestTimerService.class));
+        }
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
             stopSelf();
+            return START_NOT_STICKY;
+        }
+        if (ACTION_STOP.equals(intent.getAction())) {
+            stopNow();
             return START_NOT_STICKY;
         }
         endsAt       = intent.getLongExtra(EXTRA_ENDS_AT, 0L);
@@ -79,6 +106,12 @@ public class RestTimerService extends Service {
         if (al != null) addLabel = al;
 
         if (endsAt <= System.currentTimeMillis()) {
+            // Échéance passée entre la demande et le démarrage. Le service a
+            // été lancé par startForegroundService : Android tue l'appli s'il
+            // s'arrête sans être passé par startForeground, d'où l'appel avant
+            // l'arrêt (la notification est retirée aussitôt).
+            ensureChannel();
+            startForegroundCompat(buildNotification());
             stopNow();
             return START_NOT_STICKY;
         }
@@ -162,7 +195,9 @@ public class RestTimerService extends Service {
     private Notification buildNotification() {
         long remainingMs = Math.max(0, endsAt - System.currentTimeMillis());
         int remaining = (int) Math.ceil(remainingMs / 1000.0);
-        int total = Math.max(totalSeconds, remaining);
+        // Jamais 0 : la notification peut être construite à l'échéance (voir
+        // onStartCommand) et un segment de progression doit avoir une longueur.
+        int total = Math.max(1, Math.max(totalSeconds, remaining));
         int elapsed = Math.max(0, total - remaining);
 
         Intent open = new Intent(this, MainActivity.class);

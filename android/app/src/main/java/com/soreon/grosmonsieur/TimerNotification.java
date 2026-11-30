@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 
+import androidx.core.content.ContextCompat;
+
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
@@ -75,6 +77,13 @@ public class TimerNotification extends Plugin {
             call.reject("endsAt est requis");
             return;
         }
+        if (endsAt <= System.currentTimeMillis()) {
+            // Échéance déjà passée : rien à afficher, et un éventuel décompte
+            // précédent n'a plus lieu d'être.
+            RestTimerService.requestStop(getContext());
+            call.resolve();
+            return;
+        }
         dropLegacyChannels();
 
         Intent intent = new Intent(getContext(), RestTimerService.class);
@@ -86,7 +95,11 @@ public class TimerNotification extends Plugin {
         intent.putExtra(RestTimerService.EXTRA_SKIP_LABEL, call.getString("skipLabel", "Ignorer"));
         intent.putExtra(RestTimerService.EXTRA_ADD_LABEL, call.getString("addLabel", "+ 1:00"));
         try {
-            getContext().startForegroundService(intent);
+            // ContextCompat : Context.startForegroundService n'existe qu'à
+            // partir de l'API 26 (minSdk 24). Sur Android 7, l'appel direct
+            // lève NoSuchMethodError — une Error, que le catch ci-dessous ne
+            // rattrape pas.
+            ContextCompat.startForegroundService(getContext(), intent);
             call.resolve();
         } catch (Exception e) {
             // Refus possible si l'app est en arrière-plan (restrictions
@@ -98,7 +111,7 @@ public class TimerNotification extends Plugin {
 
     @PluginMethod
     public void hide(PluginCall call) {
-        getContext().stopService(new Intent(getContext(), RestTimerService.class));
+        RestTimerService.requestStop(getContext());
         call.resolve();
     }
 }
