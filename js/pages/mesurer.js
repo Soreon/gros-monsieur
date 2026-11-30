@@ -5,7 +5,8 @@
 // Deux vues dans le même conteneur :
 //   'tabs'    — grille des types de mesure (Général / Partie du corps), avec
 //               la dernière valeur de chacun ;
-//   'history' — historique d'un type : graphique et liste des mesures.
+//   'history' — historique d'un type : graphique et liste des mesures (date,
+//               et heure de saisie quand la mesure a été notée le jour même).
 //               Sous-vue : elle ouvre une couche de js/back.js, « retour » la
 //               referme.
 //
@@ -16,11 +17,12 @@
 // fromDateInputValue) : passer par l'ISO/UTC décale d'un jour juste après
 // minuit.
 
-import { t } from '../i18n.js';
+import { t, getLocale } from '../i18n.js';
 import {
   uid,
   formatDateShort,
   formatNumber,
+  isSameDay,
   toDateInputValue,
   fromDateInputValue,
   escapeHtml,
@@ -54,7 +56,9 @@ const BODY_TYPES = [
   { key: 'bicep_right',   unit: 'cm', icon: 'fa-solid fa-ruler-horizontal' },
   { key: 'forearm_left',  unit: 'cm', icon: 'fa-solid fa-ruler-horizontal' },
   { key: 'forearm_right', unit: 'cm', icon: 'fa-solid fa-ruler-horizontal' },
+  { key: 'upper_abs',     unit: 'cm', icon: 'fa-solid fa-ruler-horizontal' },
   { key: 'waist',         unit: 'cm', icon: 'fa-solid fa-ruler-horizontal' },
+  { key: 'lower_abs',     unit: 'cm', icon: 'fa-solid fa-ruler-horizontal' },
   { key: 'hips',          unit: 'cm', icon: 'fa-solid fa-ruler-horizontal' },
   { key: 'thigh_left',    unit: 'cm', icon: 'fa-solid fa-ruler-horizontal' },
   { key: 'thigh_right',   unit: 'cm', icon: 'fa-solid fa-ruler-horizontal' },
@@ -68,6 +72,20 @@ const UNIT_KEYS = { kg: 'kg', '%': 'pct', kcal: 'kcal', cm: 'cm' };
 /** Libellé traduit d'une unité (l'unité brute si elle est inconnue). */
 function unitLabel(unit) {
   return UNIT_KEYS[unit] ? t('unit.' + UNIT_KEYS[unit]) : String(unit ?? '');
+}
+
+/**
+ * Heure à laquelle une mesure a été notée (« 07:42 »), ou '' si on ne la
+ * connaît pas. Une mesure porte un JOUR (`date`, minuit local) et l'instant de
+ * sa saisie (`createdAt`) : l'heure n'a de sens que si elle a été saisie le
+ * jour qu'elle décrit — une mesure antidatée n'en a pas. Un `createdAt` égal à
+ * `date` (enregistrement importé ou ancien, où l'un a été copié sur l'autre)
+ * ne dit rien non plus de l'heure.
+ */
+function entryTimeLabel(entry) {
+  if (!Number.isFinite(entry?.createdAt) || entry.createdAt === entry.date) return '';
+  if (!isSameDay(entry.createdAt, entry.date)) return '';
+  return new Date(entry.createdAt).toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit' });
 }
 
 /**
@@ -350,12 +368,16 @@ export default class MesurerPage {
    */
   _historyEntryHtml(entry, previous, typeDef) {
     const dateStr  = formatDateShort(entry.date);
+    const timeStr  = entryTimeLabel(entry);
     const valueStr = this._valueLabel(entry, typeDef);
 
     return `
       <button type="button" class="measure-entry" data-entry-id="${escapeHtml(entry.id)}"
               aria-label="${escapeHtml(t('measure.edit_entry_aria', { date: dateStr, value: valueStr }))}">
-        <span class="measure-entry__date">${escapeHtml(dateStr)}</span>
+        <span class="measure-entry__when">
+          <span class="measure-entry__date">${escapeHtml(dateStr)}</span>
+          ${timeStr ? `<span class="measure-entry__time">${escapeHtml(timeStr)}</span>` : ''}
+        </span>
         <span class="measure-entry__right">
           <span class="measure-entry__value">${escapeHtml(valueStr)}</span>
           ${this._deltaHtml(entry, previous, 'measure-entry__delta')}

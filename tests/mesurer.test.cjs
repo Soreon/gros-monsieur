@@ -410,4 +410,131 @@ module.exports = [
       assert.strictEqual(await hash(page), '#profil', 'plus de couche : retour change d\'onglet');
     },
   },
+
+  {
+    name: 'parties du corps : les quinze mesures de Strong, abdos supérieurs et inférieurs compris',
+    async run(h) {
+      const { page } = h;
+      await h.goto('mesurer');
+      await page.click('#measure-tab-body_parts');
+      await page.waitForSelector(card('neck'));
+
+      assert.deepStrictEqual(
+        await page.locator('.measure-card').evaluateAll((els) => els.map((e) => e.dataset.type)),
+        ['neck', 'shoulders', 'chest', 'bicep_left', 'bicep_right', 'forearm_left', 'forearm_right',
+          'upper_abs', 'waist', 'lower_abs', 'hips', 'thigh_left', 'thigh_right', 'calf_left', 'calf_right']
+      );
+      assert.strictEqual(await page.locator(`${card('upper_abs')} .measure-card__label`).innerText(), 'Abdos supérieurs');
+      assert.strictEqual(await page.locator(`${card('lower_abs')} .measure-card__label`).innerText(), 'Abdos inférieurs');
+
+      // Une mesure d'abdos s'enregistre et s'affiche comme les autres
+      await openAdd(page, 'upper_abs');
+      assert.strictEqual(
+        (await page.locator('label[for="measure-value-input"]').innerText()).trim(), 'Abdos supérieurs (cm)'
+      );
+      await page.fill('#measure-value-input', '88.5');
+      await page.click('#measure-modal-save');
+      await page.waitForSelector(`${card('upper_abs')} .measure-card__value`);
+      const all = await allMeasurements(h);
+      assert.deepStrictEqual([all[0].type, all[0].value, all[0].unit], ['upper_abs', 88.5, 'cm']);
+      await page.locator(card('lower_abs')).scrollIntoViewIfNeeded();
+      await shot(h, 'mesurer-parties-du-corps');
+
+      await page.evaluate(async () => (await import('./js/i18n.js')).setLocale('en'));
+      await page.evaluate(async () => (await import('./js/router.js')).refreshCurrentPage());
+      await page.click('#measure-tab-body_parts');
+      await page.waitForSelector(card('upper_abs'));
+      assert.strictEqual(await page.locator(`${card('upper_abs')} .measure-card__label`).innerText(), 'Upper abs');
+      assert.strictEqual(await page.locator(`${card('lower_abs')} .measure-card__label`).innerText(), 'Lower abs');
+    },
+  },
+
+  {
+    name: 'historique d\'un type : heure de saisie affichée pour une mesure notée le jour même',
+    async run(h) {
+      const { page } = h;
+      await h.goto('profil');
+      const day = (d, hours = 0, minutes = 0) =>
+        page.evaluate(([dd, hh, mm]) => new Date(2026, 5, dd, hh, mm).getTime(), [d, hours, minutes]);
+      // Notée le jour même à 7 h 42
+      await h.dbCall('dbPutMeasurement', {
+        id: 'matin', type: 'weight', value: 82.4, unit: 'kg', date: await day(16), createdAt: await day(16, 7, 42),
+      });
+      // Antidatée : saisie le 16 pour le 12 → pas d'heure
+      await h.dbCall('dbPutMeasurement', {
+        id: 'antidatee', type: 'weight', value: 83, unit: 'kg', date: await day(12), createdAt: await day(16, 7, 43),
+      });
+      // Sans instant de saisie exploitable (importée) → pas d'heure
+      await h.dbCall('dbPutMeasurement', {
+        id: 'importee', type: 'weight', value: 84, unit: 'kg', date: await day(10), createdAt: await day(10),
+      });
+      await h.goto('mesurer');
+      await page.waitForSelector('.measure-card');
+      await openHistory(page, 'weight');
+
+      const whens = (await page.locator('.measure-entry__when').allInnerTexts())
+        .map((s) => s.replace(/\s+/g, ' ').trim());
+      assert.deepStrictEqual(whens, ['16/06/2026 07:42', '12/06/2026', '10/06/2026']);
+      assert.strictEqual(await page.locator('.measure-entry__time').count(), 1);
+      assert.deepStrictEqual(await smallTargets(page, '#page-container'), []);
+      await shot(h, 'mesurer-historique-heure');
+
+      // Modifier la valeur ne change ni le jour ni l'heure affichée
+      await page.locator('.measure-entry').first().click();
+      await page.waitForSelector('#measure-form');
+      await page.fill('#measure-value-input', '82.6');
+      await page.click('#measure-modal-save');
+      await page.waitForFunction(() => document.getElementById('modal-overlay').classList.contains('hidden'));
+      assert.strictEqual(
+        (await page.locator('.measure-entry__when').first().innerText()).replace(/\s+/g, ' ').trim(),
+        '16/06/2026 07:42'
+      );
+
+      // Heure dans la langue de l'appli
+      await page.evaluate(async () => (await import('./js/i18n.js')).setLocale('en'));
+      await page.evaluate(async () => (await import('./js/router.js')).refreshCurrentPage());
+      await page.waitForSelector('.measure-card');
+      await openHistory(page, 'weight');
+      assert.strictEqual(await page.locator('.measure-entry__time').innerText(), '07:42 AM');
+    },
+  },
+
+  {
+    name: 'graphique : graduations écrites dans la langue (83,2 en français, 83.2 en anglais)',
+    async run(h) {
+      const { page } = h;
+      await seed(h, [
+        ['m1', 'weight', 83.1, 'kg', 10],
+        ['m2', 'weight', 83.3, 'kg', 12],
+        ['c1', 'calories', 2400, 'kcal', 10],
+        ['c2', 'calories', 2650, 'kcal', 12],
+      ]);
+      /** Textes du graphique affiché : graduations, valeur du dernier point, dates. */
+      const chartTexts = async () =>
+        (await page.locator('.measure-history__chart svg text').allTextContents()).map((s) => s.replace(/\s/g, ' '));
+
+      await openHistory(page, 'weight');
+      let texts = await chartTexts();
+      assert.deepStrictEqual(texts.slice(0, 3), ['83,1', '83,2', '83,3'], 'graduations avec la virgule');
+      assert.ok(texts.includes('83,3 kg'), 'valeur du dernier point');
+      assert.ok(!texts.some((s) => /\d\.\d/.test(s)), `aucun point décimal : ${texts.join(' | ')}`);
+      await shot(h, 'mesurer-graphique-fr');
+      await page.click('#measure-back-btn');
+
+      // Milliers : même séparateur que partout ailleurs dans l'appli
+      await openHistory(page, 'calories');
+      texts = await chartTexts();
+      assert.ok(texts.includes('2 400') && texts.includes('2 600'), `graduations : ${texts.join(' | ')}`);
+      assert.ok(texts.includes('2 650 kcal'));
+      await page.click('#measure-back-btn');
+
+      await page.evaluate(async () => (await import('./js/i18n.js')).setLocale('en'));
+      await page.evaluate(async () => (await import('./js/router.js')).refreshCurrentPage());
+      await page.waitForSelector('.measure-card');
+      await openHistory(page, 'weight');
+      texts = await chartTexts();
+      assert.deepStrictEqual(texts.slice(0, 3), ['83.1', '83.2', '83.3']);
+      assert.ok(texts.includes('83.3 kg'));
+    },
+  },
 ];
