@@ -279,7 +279,7 @@ export default {
   'export.export_cancelled':      'Export annulé.',
   'export.export_error':          'Erreur lors de l\'export : {error}',
   'export.no_file':               'Aucun fichier sélectionné.',
-  'export.confirm_import':        'Importer les données exportées le {date} ?\n\nContenu : {sessions} séance(s), {routines} routine(s), {measurements} mesure(s).\n\nCette action remplacera toutes vos données actuelles (routines, séances, mesures, exercices personnalisés).\n\nCette opération est irréversible.',
+  'export.confirm_import':        'Importer les données exportées le {date} ?\n\nContenu — séances : {sessions}, routines : {routines}, mesures : {measurements}.\n\nCette action remplacera toutes vos données actuelles (routines, séances, mesures, exercices personnalisés).\n\nCette opération est irréversible.',
   'export.import_cancelled':      'Import annulé par l\'utilisateur.',
   'export.import_done':           'Données importées avec succès.',
   'export.import_error':          'Erreur lors de l\'import : {error}',

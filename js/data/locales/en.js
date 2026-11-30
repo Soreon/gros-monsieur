@@ -279,7 +279,7 @@ export default {
   'export.export_cancelled':      'Export cancelled.',
   'export.export_error':          'Export failed: {error}',
   'export.no_file':               'No file selected.',
-  'export.confirm_import':        'Import the data exported on {date}?\n\nContents: {sessions} workout(s), {routines} routine(s), {measurements} measurement(s).\n\nThis will replace all your current data (routines, workouts, measurements, custom exercises).\n\nThis cannot be undone.',
+  'export.confirm_import':        'Import the data exported on {date}?\n\nContents — workouts: {sessions}, routines: {routines}, measurements: {measurements}.\n\nThis will replace all your current data (routines, workouts, measurements, custom exercises).\n\nThis cannot be undone.',
   'export.import_cancelled':      'Import cancelled.',
   'export.import_done':           'Data imported successfully.',
   'export.import_error':          'Import failed: {error}',
