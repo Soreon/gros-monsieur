@@ -829,7 +829,7 @@ module.exports = [
       }, BENCH);
       const saved = await getExercise(h, BENCH);
       assert.deepStrictEqual(saved.rest, { work: 120, warmup: 45, drop: 0 });
-      assert.strictEqual(saved.name, 'Bench Press (Barre)', 'le reste de l'exercice est intact');
+      assert.strictEqual(saved.name, 'Bench Press (Barre)', "le reste de l'exercice est intact");
       assert.strictEqual(saved.category, 'barbell');
       await settle(page, 300);
       assert.match(await page.locator('#session-ex-0 .session-add-set').innerText(), /\(2:00\)/);
