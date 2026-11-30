@@ -28,6 +28,7 @@
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
+  min-height: 44px;
   padding: var(--space-2) var(--space-3);
   border-radius: calc(var(--radius-lg) - 3px);
   font-size: var(--text-sm);
@@ -77,33 +78,49 @@
 /**
  * Carte individuelle de métrique.
  * Même motif bord gauche accent que .hist-card de historique.css.
+ *
+ * Le cadre contient deux boutons frères : .measure-card__main (toute la
+ * carte, ouvre l'historique) et .measure-card__add-btn (le « + », posé par-
+ * dessus en bas à droite). Pas de bouton dans un bouton.
  */
 .measure-card {
   position: relative;
+  display: flex;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
   border-radius: var(--radius-md);
-  padding: var(--space-3);
-  padding-bottom: calc(var(--space-3) + 28px); /* espace pour le bouton "+" */
-
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-  transition:
-    background var(--duration-fast) var(--ease),
-    transform var(--duration-fast) var(--ease);
   box-shadow: var(--shadow-sm);
   box-sizing: border-box;
   min-height: 110px;
 }
 
-.measure-card:active {
+.measure-card__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  padding-bottom: calc(var(--space-3) + 28px); /* place du bouton « + » */
+  border-radius: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background var(--duration-fast) var(--ease),
+    transform var(--duration-fast) var(--ease);
+}
+
+.measure-card__main:active {
   background: var(--bg-elevated);
   transform: scale(0.985);
+}
+
+/* Le contour de focus reste dans le cadre (il serait rogné par la grille) */
+.measure-card__main:focus-visible {
+  outline-offset: -2px;
 }
 
 /* Icône Font Awesome en haut de la carte */
@@ -121,13 +138,15 @@
   font-weight: var(--fw-medium);
   color: var(--text-secondary);
   letter-spacing: 0.3px;
+  max-width: 100%;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* Valeur principale (ex. "82.5 kg") */
+/* Valeur principale (ex. « 82,5 kg ») */
 .measure-card__value {
+  max-width: 100%;
   font-size: var(--text-lg);
   font-weight: var(--fw-bold);
   color: var(--text);
@@ -165,42 +184,44 @@
 }
 
 /**
- * Bouton "+" en bas à droite de la carte.
- * Position absolue pour ne pas perturber le flux.
+ * Bouton « + » en bas à droite de la carte : cible de 44 × 44 px, dont seule
+ * la pastille centrale (.measure-card__add-icon, 32 px) est dessinée.
  */
 .measure-card__add-btn {
   position: absolute;
-  bottom: var(--space-2);
-  right: var(--space-2);
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-full);
-  border: none;
-  background: var(--accent-dim);
-  color: var(--accent);
-  font-size: var(--text-md);
-  font-weight: var(--fw-bold);
-  line-height: 1;
+  bottom: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
+  border-radius: var(--radius-full);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+}
+
+.measure-card__add-btn:focus-visible {
+  outline-offset: -4px;
+}
+
+.measure-card__add-icon {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-full);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: var(--text-md);
+  line-height: 1;
   transition:
     background var(--duration-fast) var(--ease),
     transform var(--duration-fast) var(--ease-spring);
-  flex-shrink: 0;
 }
 
-/* Zone tactile élargie à 40×40 (28px visuel + 6px de chaque côté)
-   sans modifier le rendu visuel du bouton */
-.measure-card__add-btn::before {
-  content: '';
-  position: absolute;
-  inset: -6px;
-}
-
-.measure-card__add-btn:active {
+.measure-card__add-btn:active .measure-card__add-icon {
   background: var(--accent);
   color: var(--on-accent);
   transform: scale(0.92);
@@ -237,6 +258,18 @@
   padding-bottom: var(--space-2);
 }
 
+/* Boutons de l'en-tête (retour, ajouter) : cible de 44 px */
+.measure-history__header .icon-btn {
+  width: 44px;
+  height: 44px;
+}
+
+/* Historique vide : le bouton d'ajout sous le message */
+.measure-history__empty-add {
+  min-height: 44px;
+  margin-top: var(--space-4);
+}
+
 /**
  * Graphique de progression de la métrique (SVG de js/utils/chart.js),
  * affiché au-dessus de la liste d'historique. Carte au même motif
@@ -266,19 +299,23 @@
 }
 
 /**
- * Ligne d'une entrée de mesure.
- * Flex row : date à gauche, valeur + delta à droite.
+ * Ligne d'une entrée de mesure : un bouton (le tap ouvre la modification).
+ * Flex row : date à gauche, valeur + delta à droite, crayon au bout.
  */
 .measure-entry {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
+  width: 100%;
+  min-height: 52px;
+  text-align: left;
+  cursor: pointer;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-left: 3px solid var(--accent);
   border-radius: var(--radius-md);
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2) var(--space-4);
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;
   transition:
@@ -305,6 +342,14 @@
   align-items: flex-end;
   gap: 2px;
   min-width: 0;
+  margin-left: auto;
+}
+
+/* Crayon : signale que la ligne se modifie */
+.measure-entry__edit {
+  flex-shrink: 0;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
 }
 
 /* Valeur principale + unité */
@@ -332,21 +377,69 @@
   color: var(--text-disabled);
 }
 
-/* État long-press : réduction + transparence */
-.measure-entry--pressing {
-  transform: scale(0.97);
-  opacity: 0.82;
-  transition:
-    transform 120ms var(--ease),
-    opacity 120ms var(--ease);
-}
-
 
 /* ============================================================
-   4. MODAL D'AJOUT DE MESURE
+   4. MODALE D'AJOUT / DE MODIFICATION D'UNE MESURE
    Utilise .modal-overlay + .modal de layout.css.
    Seules les classes spécifiques à ce formulaire sont définies ici.
    ============================================================ */
+
+.measure-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
+}
+
+.measure-modal__label {
+  font-size: var(--text-sm);
+  font-weight: var(--fw-semi);
+  color: var(--text-secondary);
+}
+
+.measure-modal .form-input {
+  min-height: 44px;
+}
+
+/* Sélecteur natif de date : icône lisible dans le thème sombre */
+.measure-modal input[type="date"] {
+  color-scheme: dark;
+}
+
+[data-theme="light"] .measure-modal input[type="date"] {
+  color-scheme: light;
+}
+
+.measure-modal [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+/* Message d'erreur de saisie */
+.measure-modal__error {
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--danger-dim);
+  color: var(--danger);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-medium);
+}
+
+/* Supprimer à gauche, Annuler / Enregistrer à droite */
+.measure-modal__footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.measure-modal__footer .btn {
+  min-height: 44px;
+}
+
+.measure-modal__delete {
+  margin-right: auto;
+}
 
 /**
  * Ligne flex contenant l'input valeur + le label unité.
@@ -465,14 +558,12 @@
   .measure-card {
     border-radius: var(--radius-lg);
     border-left-width: 4px;
-    padding: var(--space-4);
-    padding-bottom: calc(var(--space-4) + 32px);
     min-height: 120px;
   }
 
-  .measure-card__add-btn {
-    width: 32px;
-    height: 32px;
+  .measure-card__main {
+    padding: var(--space-4);
+    padding-bottom: calc(var(--space-4) + 32px);
   }
 
   .measure-entry {
