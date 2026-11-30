@@ -5,7 +5,7 @@
  * Deux modales : exercise-picker (plein écran) | sets-editor (bottom sheet)
  */
 
-import { t } from '../i18n.js';
+import { t, tn } from '../i18n.js';
 import {
   uid,
   formatDateShort,
@@ -116,7 +116,7 @@ export default class EntrainementPage {
       ? t('workout.last_used', { date: formatDateShort(r.lastUsedAt) })
       : t('workout.never_used');
     const exCount = r.exercises ? r.exercises.length : 0;
-    const exLabel = t('workout.exercises_count', { n: exCount });
+    const exLabel = tn('workout.exercises_count', exCount);
 
     return `
       <div class="routine-card" data-action="open-routine" data-id="${r.id}">
@@ -143,7 +143,7 @@ export default class EntrainementPage {
           const color = colorForId(ex.exerciseId);
           const initial = exercise.name.trim().charAt(0).toUpperCase();
           const setsCount = ex.sets ? ex.sets.length : 0;
-          const setsLabel = t('workout.sets_count', { n: setsCount });
+          const setsLabel = tn('workout.sets_count', setsCount);
           return `
             <div class="routine-detail__exercise-row">
               <div class="routine-detail__exercise-icon" style="background:${color}22;color:${color};">
@@ -248,7 +248,7 @@ export default class EntrainementPage {
       const color = colorForId(ex.exerciseId);
       const initial = exercise.name.trim().charAt(0).toUpperCase();
       const setsCount = ex.sets ? ex.sets.length : 0;
-      const setsLabel = t('workout.sets_count', { n: setsCount });
+      const setsLabel = tn('workout.sets_count', setsCount);
       return `
         <div class="editor-exercise-item" data-idx="${idx}" data-action="open-sets-editor">
           <div class="editor-exercise-item__icon" style="background:${color}22;color:${color};">
