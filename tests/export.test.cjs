@@ -309,7 +309,7 @@ module.exports = [
       assert.strictEqual(h.dialogs[0].type, 'confirm');
       assert.match(h.dialogs[0].message, /14 novembre 2023/);
       assert.ok(
-        h.dialogs[0].message.includes('0 séance(s), 1 routine(s), 0 mesure(s)'),
+        h.dialogs[0].message.includes('séances : 0, routines : 1, mesures : 0'),
         'le repli annonce le contenu du fichier'
       );
       assert.deepStrictEqual(
