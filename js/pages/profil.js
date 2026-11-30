@@ -3,7 +3,7 @@
 // Gros Monsieur PWA
 // =============================================================================
 
-import { t } from '../i18n.js';
+import { t, tn } from '../i18n.js';
 import {
   uid,
   formatDuration,
@@ -249,7 +249,7 @@ export default class ProfilPage {
     const initials = escapeHtml(p.avatarInitials || p.name?.charAt(0).toUpperCase() || '?');
     const name     = escapeHtml(p.name || '');
     const count    = this._sessions.length;
-    const countLabel = t('profile.workouts_count').replace('{n}', count);
+    const countLabel = tn('profile.workouts_count', count);
 
     const widgetsHtml = this._renderWidgets();
 
@@ -371,7 +371,7 @@ export default class ProfilPage {
 
     // Current week count (last element)
     const currentCount = counts[counts.length - 1];
-    const currentLabel = t('widget.workouts_this_week').replace('{n}', currentCount);
+    const currentLabel = tn('widget.workouts_this_week', currentCount);
 
     const barsHtml = weeks.map((weekStart, i) => {
       const isCurrent = weekStart === currentWeekStart;
@@ -1102,7 +1102,11 @@ export default class ProfilPage {
     }
 
     if (parsed.workouts.length === 0) {
-      alert(t('strong.done', { imported: 0, created: 0, skipped: 0 }));
+      alert(t('strong.done', {
+        sessions:   tn('strong.done_sessions', 0),
+        exercises:  tn('strong.done_exercises', 0),
+        duplicates: tn('strong.done_duplicates', 0),
+      }));
       return;
     }
 
@@ -1139,7 +1143,7 @@ export default class ProfilPage {
         <div class="strong-map__row" data-strong-index="${index}">
           <div class="strong-map__info">
             <span class="strong-map__name">${escapeHtml(entry.name)}</span>
-            <span class="strong-map__count">${escapeHtml(t('strong.sessions_count', { n: entry.workoutCount }))}</span>
+            <span class="strong-map__count">${escapeHtml(tn('strong.sessions_count', entry.workoutCount))}</span>
           </div>
           <select class="settings-select strong-map__select" aria-label="${escapeHtml(entry.name)}">
             <option value="create" ${suggestion ? '' : 'selected'}>${t('strong.create_exercise')}</option>
@@ -1156,14 +1160,14 @@ export default class ProfilPage {
             <i class="fa-solid fa-xmark"></i>
           </button>
         </div>
-        <p class="strong-map__sub">${t('strong.map_sub', { n: parsed.workouts.length, m: parsed.exerciseNames.length })}</p>
+        <p class="strong-map__sub">${t('strong.map_sub', { sessions: tn('strong.map_sessions', parsed.workouts.length), exercises: tn('strong.map_exercises', parsed.exerciseNames.length) })}</p>
         <div class="strong-map__list">
           ${rowsHtml}
         </div>
         <div class="strong-map__footer">
           <button class="btn btn--ghost" data-action="strong-cancel">${t('action.cancel')}</button>
           <button class="btn btn--primary" data-action="strong-confirm">
-            ${t('strong.import_btn', { n: parsed.workouts.length })}
+            ${tn('strong.import_btn', parsed.workouts.length)}
           </button>
         </div>
       </div>`, {
@@ -1217,9 +1221,9 @@ export default class ProfilPage {
       this._strongImporting = false;
       closeModal();
       alert(t('strong.done', {
-        imported: result.imported,
-        created:  result.createdExercises,
-        skipped:  result.skipped,
+        sessions:   tn('strong.done_sessions', result.imported),
+        exercises:  tn('strong.done_exercises', result.createdExercises),
+        duplicates: tn('strong.done_duplicates', result.skipped),
       }));
       this.render();
     } catch (err) {
@@ -1228,7 +1232,7 @@ export default class ProfilPage {
       // Transaction atomique : rien n'a été écrit — la modale redevient utilisable
       if (confirmBtn) {
         confirmBtn.disabled    = false;
-        confirmBtn.textContent = t('strong.import_btn', { n: parsed.workouts.length });
+        confirmBtn.textContent = tn('strong.import_btn', parsed.workouts.length);
       }
       cancelBtns.forEach(btn => { btn.disabled = false; });
       alert(`Erreur lors de l'import : ${err.message}`);

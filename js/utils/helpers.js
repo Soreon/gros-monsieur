@@ -82,19 +82,6 @@ export function formatDateShort(timestamp) {
 }
 
 /**
- * Formate un timestamp en heure HH:MM.
- * @param {number} timestamp
- * @returns {string} ex: "12:08"
- */
-export function formatTime(timestamp) {
-  return new Intl.DateTimeFormat(getLocale(), {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(timestamp));
-}
-
-/**
  * Retourne le label Mois + Année d'un timestamp (première lettre majuscule).
  * @param {number} timestamp
  * @returns {string} ex: "Février 2026"
@@ -159,20 +146,77 @@ export function estimate1RM(weight, reps) {
  * @returns {string} ex: "100 kg", "22,5 kg"
  */
 export function formatWeight(kg) {
-  const formatted = Number(kg).toLocaleString(getLocale(), {
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 2,
-  });
-  return `${formatted} kg`;
+  return `${formatNumber(Number(kg) || 0)} kg`;
 }
 
 /**
- * Formate un nombre de répétitions.
- * @param {number} reps
- * @returns {string} ex: "× 10"
+ * Formate un nombre selon la locale active : séparateur décimal (22,5 en
+ * français, 22.5 en anglais) et séparateur de milliers.
+ * À utiliser pour toute valeur affichée, à la place de `String(valeur)` ou
+ * d'un `toLocaleString('fr-FR')` en dur.
+ * @param {number|string} n
+ * @param {number} [maxDecimals=2] - Nombre maximal de décimales (zéros finaux omis)
+ * @returns {string} ex: "22,5", "1 250" ; "" si `n` n'est pas un nombre fini
  */
-export function formatReps(reps) {
-  return `\u00D7\u00A0${reps}`;
+export function formatNumber(n, maxDecimals = 2) {
+  if (n === null || n === undefined || n === '') return '';
+  const value = Number(n);
+  if (!Number.isFinite(value)) return '';
+  return value.toLocaleString(getLocale(), {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: maxDecimals,
+  });
+}
+
+// ── Dates calendaires ────────────────────────────────────────
+//
+// Un jour ne dure pas toujours 24 h : il en compte 23 ou 25 aux changements
+// d'heure. Tout décalage en jours ou en semaines passe donc par le calendrier
+// (setDate), jamais par une addition de millisecondes.
+
+/**
+ * Décale un timestamp d'un nombre de jours calendaires, à heure locale
+ * constante (minuit reste minuit, même à travers un changement d'heure).
+ * @param {number} timestamp
+ * @param {number} days - Peut être négatif
+ * @returns {number}
+ */
+export function addDays(timestamp, days) {
+  const d = new Date(timestamp);
+  d.setDate(d.getDate() + days);
+  return d.getTime();
+}
+
+/**
+ * Valeur d'un `<input type="date">` pour un timestamp, en heure LOCALE.
+ * (`toISOString().slice(0, 10)` donne la date UTC : entre minuit et 1 h ou
+ * 2 h du matin en France, c'est encore la veille.)
+ * @param {number} [timestamp=Date.now()]
+ * @returns {string} "AAAA-MM-JJ"
+ */
+export function toDateInputValue(timestamp = Date.now()) {
+  const d = new Date(timestamp);
+  const yyyy = String(d.getFullYear()).padStart(4, '0');
+  const mm   = String(d.getMonth() + 1).padStart(2, '0');
+  const dd   = String(d.getDate()).padStart(2, '0');
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+/**
+ * Timestamp (minuit, heure LOCALE) de la valeur d'un `<input type="date">`.
+ * (`new Date('AAAA-MM-JJ')` donne minuit UTC, soit 1 h ou 2 h du matin en
+ * France et la veille au soir à l'ouest de Greenwich.)
+ * @param {string} str - "AAAA-MM-JJ"
+ * @returns {number|null} null si la chaîne est vide ou n'est pas une date réelle
+ */
+export function fromDateInputValue(str) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(str ?? '').trim());
+  if (!m) return null;
+  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const d = new Date(year, month - 1, day);
+  // Refuse les dates que le constructeur « corrige » (31 février → 3 mars).
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return null;
+  return d.getTime();
 }
 
 // ── Semaines ─────────────────────────────────────────────────
@@ -194,18 +238,37 @@ export function startOfWeek(timestamp) {
 }
 
 /**
- * Retourne un tableau des débuts de semaine des 8 dernières semaines,
- * de la plus ancienne à la plus récente.
- * @returns {number[]} 8 timestamps (lundi 00:00:00)
+ * Retourne les `count` dernières semaines calendaires, de la plus ancienne à
+ * la semaine en cours, sous forme d'intervalles [start, end[ : `start` est le
+ * lundi 00:00 local, `end` le lundi suivant 00:00 local (exclu).
+ *
+ * Une séance appartient à la semaine si `start <= t && t < end`. Les bornes
+ * suivent le calendrier : la semaine d'un changement d'heure dure 167 h ou
+ * 169 h, et commence quand même un lundi à minuit.
+ *
+ * @param {number} [count=8]
+ * @param {number} [now=Date.now()]
+ * @returns {{start: number, end: number}[]}
  */
-export function getLast8Weeks() {
-  const now = Date.now();
+export function getLastWeeks(count = 8, now = Date.now()) {
   const currentWeekStart = startOfWeek(now);
   const weeks = [];
-  for (let i = 7; i >= 0; i--) {
-    weeks.push(currentWeekStart - i * 7 * 24 * 60 * 60 * 1000);
+  for (let i = count - 1; i >= 0; i--) {
+    const start = addDays(currentWeekStart, -7 * i);
+    weeks.push({ start, end: addDays(start, 7) });
   }
   return weeks;
+}
+
+/**
+ * Retourne un tableau des débuts de semaine des 8 dernières semaines,
+ * de la plus ancienne à la plus récente.
+ * Pour compter des séances par semaine, préférer getLastWeeks(), qui donne
+ * aussi la fin de chaque semaine.
+ * @returns {number[]} 8 timestamps (lundi 00:00:00 local)
+ */
+export function getLast8Weeks() {
+  return getLastWeeks(8).map((week) => week.start);
 }
 
 // ── Comparaison de dates ─────────────────────────────────────
@@ -227,28 +290,6 @@ export function isSameDay(ts1, ts2) {
 }
 
 // ── Chaînes de caractères ────────────────────────────────────
-
-/**
- * Tronque un texte à n caractères en ajoutant "…" si nécessaire.
- * @param {string} str
- * @param {number} n - Longueur maximale (incluant le "…")
- * @returns {string}
- */
-export function truncate(str, n) {
-  if (typeof str !== 'string') return '';
-  if (str.length <= n) return str;
-  return str.slice(0, n - 1) + '\u2026';
-}
-
-/**
- * Capitalise la première lettre d'une chaîne.
- * @param {string} str
- * @returns {string}
- */
-export function capitalize(str) {
-  if (typeof str !== 'string' || str.length === 0) return '';
-  return str.charAt(0).toUpperCase() + str.slice(1);
-}
 
 /**
  * Échappe les caractères HTML spéciaux d'une chaîne (& < > " ').
@@ -293,7 +334,7 @@ export function groupLetter(name) {
 // ── Couleurs d'icônes ────────────────────────────────────────
 
 /** Palette de couleurs pour les icônes initiales */
-export const ICON_COLORS = [
+const ICON_COLORS = [
   '#7c5cbf', '#4caf7d', '#e55353', '#f0a030',
   '#3b9dd4', '#e0609a', '#5bae8f', '#d4873b',
 ];

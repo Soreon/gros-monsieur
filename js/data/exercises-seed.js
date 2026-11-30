@@ -1,10 +1,37 @@
+/**
+ * exercises-seed.js — Catalogue d'exercices de base de Gros Monsieur
+ *
+ * Ce catalogue est recopié dans IndexedDB par syncExerciseCatalog() (js/db.js).
+ *
+ * Règles :
+ *  - Un `id` ne change JAMAIS : les séances et les routines s'y réfèrent.
+ *  - Le suffixe entre parenthèses désigne le matériel ou la variante, en
+ *    français et au singulier : (Barre), (Haltère), (Machine),
+ *    (Poids corporel), (Cardio), (Durée)…
+ *  - Toute modification (ajout, renommage, changement de catégorie) doit
+ *    s'accompagner d'une incrémentation de EXERCISES_SEED_VERSION : c'est ce
+ *    numéro qui déclenche la mise à jour chez les utilisateurs existants.
+ *    tests/donnees.test.cjs échoue si le contenu change sans que la version monte.
+ *  - Retirer un exercice d'ici ne le supprime pas chez les utilisateurs.
+ *  - `usageCount` et `isArchived` appartiennent à l'utilisateur : les valeurs
+ *    ci-dessous ne servent qu'à la première insertion.
+ */
+
+/**
+ * Version du catalogue.
+ *  1 — catalogue d'origine (suffixes mêlant anglais et français)
+ *  2 — suffixes de matériel harmonisés en français : (Barbell) → (Barre),
+ *      (Haltères) → (Haltère)
+ */
+export const EXERCISES_SEED_VERSION = 2;
+
 export const EXERCISES_SEED = [
 
-  // ─── Barbell (Barre à disques) ──────────────────────────────────────────────
+  // ─── Barre à disques ────────────────────────────────────────────────────────
 
   {
     id: 'ex_squat_barbell',
-    name: 'Squat (Barbell)',
+    name: 'Squat (Barre)',
     category: 'barbell',
     muscleGroup: 'legs',
     isCustom: false,
@@ -14,7 +41,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_front_squat_barbell',
-    name: 'Squat avant (Barbell)',
+    name: 'Squat avant (Barre)',
     category: 'barbell',
     muscleGroup: 'legs',
     isCustom: false,
@@ -24,7 +51,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_hack_squat_barbell',
-    name: 'Hack Squat (Barbell)',
+    name: 'Hack Squat (Barre)',
     category: 'barbell',
     muscleGroup: 'legs',
     isCustom: false,
@@ -34,7 +61,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_romanian_deadlift_barbell',
-    name: 'Romanian Deadlift (Barbell)',
+    name: 'Romanian Deadlift (Barre)',
     category: 'barbell',
     muscleGroup: 'legs',
     isCustom: false,
@@ -44,7 +71,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_deadlift_barbell',
-    name: 'Deadlift (Barbell)',
+    name: 'Deadlift (Barre)',
     category: 'barbell',
     muscleGroup: 'back',
     isCustom: false,
@@ -54,7 +81,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_sumo_deadlift_barbell',
-    name: 'Sumo Deadlift (Barbell)',
+    name: 'Sumo Deadlift (Barre)',
     category: 'barbell',
     muscleGroup: 'legs',
     isCustom: false,
@@ -64,7 +91,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_bench_press_barbell',
-    name: 'Bench Press (Barbell)',
+    name: 'Bench Press (Barre)',
     category: 'barbell',
     muscleGroup: 'chest',
     isCustom: false,
@@ -74,7 +101,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_incline_bench_press_barbell',
-    name: 'Incline Bench Press (Barbell)',
+    name: 'Incline Bench Press (Barre)',
     category: 'barbell',
     muscleGroup: 'chest',
     isCustom: false,
@@ -84,7 +111,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_decline_bench_press_barbell',
-    name: 'Decline Bench Press (Barbell)',
+    name: 'Decline Bench Press (Barre)',
     category: 'barbell',
     muscleGroup: 'chest',
     isCustom: false,
@@ -94,7 +121,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_military_press_barbell',
-    name: 'Military Press (Barbell)',
+    name: 'Military Press (Barre)',
     category: 'barbell',
     muscleGroup: 'shoulders',
     isCustom: false,
@@ -104,7 +131,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_push_press_barbell',
-    name: 'Push Press (Barbell)',
+    name: 'Push Press (Barre)',
     category: 'barbell',
     muscleGroup: 'shoulders',
     isCustom: false,
@@ -114,7 +141,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_bent_over_row_barbell',
-    name: 'Bent Over Row (Barbell)',
+    name: 'Bent Over Row (Barre)',
     category: 'barbell',
     muscleGroup: 'back',
     isCustom: false,
@@ -124,7 +151,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_pendlay_row_barbell',
-    name: 'Pendlay Row (Barbell)',
+    name: 'Pendlay Row (Barre)',
     category: 'barbell',
     muscleGroup: 'back',
     isCustom: false,
@@ -134,7 +161,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_upright_row_barbell',
-    name: 'Upright Row (Barbell)',
+    name: 'Upright Row (Barre)',
     category: 'barbell',
     muscleGroup: 'shoulders',
     isCustom: false,
@@ -144,7 +171,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_bicep_curl_barbell',
-    name: 'Bicep Curl (Barbell)',
+    name: 'Bicep Curl (Barre)',
     category: 'barbell',
     muscleGroup: 'biceps',
     isCustom: false,
@@ -154,7 +181,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_ez_curl_barbell',
-    name: 'EZ Curl (Barbell)',
+    name: 'EZ Curl (Barre)',
     category: 'barbell',
     muscleGroup: 'biceps',
     isCustom: false,
@@ -164,7 +191,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_skullcrusher_barbell',
-    name: 'Skullcrusher (Barbell)',
+    name: 'Skullcrusher (Barre)',
     category: 'barbell',
     muscleGroup: 'triceps',
     isCustom: false,
@@ -174,7 +201,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_close_grip_bench_press_barbell',
-    name: 'Close Grip Bench Press (Barbell)',
+    name: 'Close Grip Bench Press (Barre)',
     category: 'barbell',
     muscleGroup: 'triceps',
     isCustom: false,
@@ -184,7 +211,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_hip_thrust_barbell',
-    name: 'Hip Thrust (Barbell)',
+    name: 'Hip Thrust (Barre)',
     category: 'barbell',
     muscleGroup: 'glutes',
     isCustom: false,
@@ -194,7 +221,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_good_morning_barbell',
-    name: 'Good Morning (Barbell)',
+    name: 'Good Morning (Barre)',
     category: 'barbell',
     muscleGroup: 'back',
     isCustom: false,
@@ -203,7 +230,7 @@ export const EXERCISES_SEED = [
     createdAt: 0,
   },
 
-  // ─── Dumbbell (Haltères) ────────────────────────────────────────────────────
+  // ─── Haltères ───────────────────────────────────────────────────────────────
 
   {
     id: 'ex_goblet_squat_dumbbell',
@@ -217,7 +244,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_romanian_deadlift_dumbbell',
-    name: 'Romanian Deadlift (Haltères)',
+    name: 'Romanian Deadlift (Haltère)',
     category: 'dumbbell',
     muscleGroup: 'legs',
     isCustom: false,
@@ -227,7 +254,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_dumbbell_press',
-    name: 'Dumbbell Press (Haltères)',
+    name: 'Dumbbell Press (Haltère)',
     category: 'dumbbell',
     muscleGroup: 'chest',
     isCustom: false,
@@ -237,7 +264,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_incline_dumbbell_press',
-    name: 'Incline Dumbbell Press (Haltères)',
+    name: 'Incline Dumbbell Press (Haltère)',
     category: 'dumbbell',
     muscleGroup: 'chest',
     isCustom: false,
@@ -247,7 +274,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_dumbbell_fly',
-    name: 'Dumbbell Fly (Haltères)',
+    name: 'Dumbbell Fly (Haltère)',
     category: 'dumbbell',
     muscleGroup: 'chest',
     isCustom: false,
@@ -257,7 +284,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_shoulder_press_dumbbell',
-    name: 'Shoulder Press (Haltères)',
+    name: 'Shoulder Press (Haltère)',
     category: 'dumbbell',
     muscleGroup: 'shoulders',
     isCustom: false,
@@ -357,7 +384,7 @@ export const EXERCISES_SEED = [
   },
   {
     id: 'ex_lunges_dumbbell',
-    name: 'Lunges (Haltères)',
+    name: 'Lunges (Haltère)',
     category: 'dumbbell',
     muscleGroup: 'legs',
     isCustom: false,
@@ -579,7 +606,7 @@ export const EXERCISES_SEED = [
     createdAt: 0,
   },
 
-  // ─── Bodyweight (Poids corporel) ────────────────────────────────────────────
+  // ─── Poids corporel ─────────────────────────────────────────────────────────
 
   {
     id: 'ex_pullup_wide',

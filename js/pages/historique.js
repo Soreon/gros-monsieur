@@ -2,7 +2,7 @@
 // js/pages/historique.js — History page
 // =============================================================================
 
-import { t } from '../i18n.js';
+import { t, tn } from '../i18n.js';
 import { dbGetAllSessions, dbDelete } from '../db.js';
 import { getState } from '../store.js';
 import { openModal, closeModal } from '../components/modal.js';
@@ -141,7 +141,7 @@ export default class HistoriquePage {
 
     let sectionsHtml = '';
     for (const [month, monthSessions] of grouped) {
-      const countLabel = t('history.month_count').replace('{n}', monthSessions.length);
+      const countLabel = tn('history.month_count', monthSessions.length);
       sectionsHtml += `
         <section class="hist-month">
           <div class="hist-month__label">
@@ -185,7 +185,7 @@ export default class HistoriquePage {
     const prBadgeHtml = session.prCount > 0
       ? `<span class="hist-card__pr-badge">
            <i class="fa-solid fa-trophy"></i>
-           ${t('history.prs').replace('{n}', session.prCount)}
+           ${tn('history.prs', session.prCount)}
          </span>`
       : '';
 
