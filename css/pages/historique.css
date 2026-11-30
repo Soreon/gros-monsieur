@@ -138,6 +138,10 @@
   flex-direction: column;
   gap: var(--space-2);
 
+  /* La carte est un <button> : pleine largeur, texte à gauche */
+  width: 100%;
+  text-align: left;
+
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
   transition:
@@ -148,13 +152,28 @@
   box-sizing: border-box;
 }
 
+/* Les cartes d'un mois se suivent sans conteneur : l'écart est porté ici */
+.hist-card + .hist-card {
+  margin-top: var(--space-2);
+}
+
 .hist-card:active {
   background: var(--bg-elevated);
   transform: scale(0.985);
 }
 
+/* Ligne nom + badge PR */
+.hist-card__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
 /* Nom de la séance / routine */
 .hist-card__name {
+  flex: 1;
+  min-width: 0;
   font-size: var(--text-md);
   font-weight: var(--fw-semi);
   color: var(--text);
@@ -166,6 +185,28 @@
 /* Date et heure de début */
 .hist-card__date {
   font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+/* Résumé des exercices : « 3 × Squat (Barre) », une ligne par exercice */
+.hist-card__exercises {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hist-card__exercise {
+  font-size: var(--text-sm);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* « + 2 autres » */
+.hist-card__more {
+  font-size: var(--text-xs);
   color: var(--text-secondary);
 }
 
@@ -207,6 +248,8 @@
   background: var(--warning-dim);
   border-radius: var(--radius-full);
   padding: 3px var(--space-2);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .hist-card__pr-badge i {
@@ -246,6 +289,12 @@
   margin-bottom: var(--space-1);
 }
 
+/* Boutons de l'en-tête (retour, modifier, supprimer) : cible de 44 px */
+.hist-detail__header .icon-btn {
+  width: 44px;
+  height: 44px;
+}
+
 /* Titre principal (nom de la séance) */
 .hist-detail__title {
   flex: 1;
@@ -263,7 +312,7 @@
   font-size: var(--text-sm);
   color: var(--text-secondary);
   margin-bottom: var(--space-4);
-  padding-left: calc(36px + var(--space-3)); /* aligne sous le titre, après le bouton retour */
+  padding-left: calc(44px + var(--space-3)); /* aligne sous le titre, après le bouton retour */
 }
 
 /* ── Barre de stats récapitulatives ── */
@@ -337,14 +386,34 @@
   overflow: hidden;
 }
 
-/* En-tête du bloc exercice */
+/* En-tête du bloc exercice : le nom sur toute la largeur, la meilleure série
+   dessous (côte à côte, un nom un peu long était tronqué). */
 .hist-exercise__header {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
+  flex-direction: column;
+  padding: 0 var(--space-4) var(--space-2);
   border-bottom: 1px solid var(--border);
+}
+
+/* Le nom est un bouton vers la fiche de l'exercice */
+.hist-exercise__link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hist-exercise__link:active .hist-exercise__name {
+  color: var(--accent);
+}
+
+.hist-exercise__chevron {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
 }
 
 /* Nom de l'exercice */
@@ -359,12 +428,17 @@
   text-overflow: ellipsis;
 }
 
-/* Meilleure série ("best set: 82.5 kg × 8") */
+/* Exercice supprimé depuis : pas de fiche, simple texte à la même hauteur */
+.hist-exercise__name--plain {
+  flex: none;
+  line-height: 44px;
+}
+
+/* Meilleure série (« Meilleure série : 82,5 kg × 8 ») */
 .hist-exercise__best-set {
   font-size: var(--text-xs);
   color: var(--text-secondary);
   white-space: nowrap;
-  flex-shrink: 0;
 }
 
 /* Note d'exercice (importée ou saisie en séance) */
@@ -486,6 +560,249 @@
 
 .hist-set-row--incomplete .hist-set-row__type-chip {
   opacity: 0.45;
+}
+
+
+/* ============================================================
+   6 bis. EDITEUR D'UNE SEANCE (.hist-edit)
+   Correction d'une séance terminée : champs simples, une ligne par série.
+   ============================================================ */
+
+/* En-tête collant : « Enregistrer » reste à portée pendant le défilement */
+.hist-edit__header {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky, 2);
+  background: var(--bg);
+  padding: var(--space-2) 0;
+  margin-top: calc(-1 * var(--space-2));
+  margin-bottom: var(--space-3);
+}
+
+/* « Modifier la séance » tient à côté du bouton sur un écran de 360 px */
+.hist-edit__header .hist-detail__title {
+  font-size: var(--text-lg);
+}
+
+.hist-edit__save {
+  min-height: 44px;
+  flex-shrink: 0;
+}
+
+/* Sélecteurs natifs de date et d'heure : icônes lisibles dans le thème sombre */
+.hist-edit input[type="date"],
+.hist-edit input[type="time"] {
+  color-scheme: dark;
+}
+
+[data-theme="light"] .hist-edit input[type="date"],
+[data-theme="light"] .hist-edit input[type="time"] {
+  color-scheme: light;
+}
+
+.hist-edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.hist-edit__field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.hist-edit__label {
+  font-size: var(--text-sm);
+  font-weight: var(--fw-semi);
+  color: var(--text-secondary);
+}
+
+.hist-edit .form-input {
+  min-height: 44px;
+}
+
+/* Date et heure côte à côte */
+.hist-edit__row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+/* Durée : [ 1 ] h [ 05 ] min — un <fieldset>, sans son cadre natif */
+.hist-edit__duration {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.hist-edit__duration legend {
+  width: 100%;
+  margin-bottom: var(--space-1);
+}
+
+.hist-edit__num {
+  width: 84px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.hist-edit__unit {
+  color: var(--text-secondary);
+  margin-right: var(--space-3);
+}
+
+/* Message d'erreur de saisie */
+.hist-edit__error {
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--danger-dim);
+  color: var(--danger);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-medium);
+}
+
+.hist-edit .hist-edit__invalid {
+  border-color: var(--danger);
+}
+
+/* ── Bloc d'un exercice ── */
+.hist-edit-ex {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.hist-edit-ex__name {
+  font-size: var(--text-md);
+  font-weight: var(--fw-semi);
+  color: var(--text);
+}
+
+.hist-edit-sets {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.hist-edit-sets__empty {
+  font-size: var(--text-sm);
+  font-style: italic;
+  color: var(--text-secondary);
+}
+
+/* Colonnes : type | kg | réps | cochée | supprimer */
+.hist-edit-sets__head,
+.hist-edit-set {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr) 44px 44px;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.hist-edit-sets__head {
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semi);
+  letter-spacing: 0.5px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+.hist-edit-set__type,
+.hist-edit-set__check,
+.hist-edit-set__delete {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Type de série : numéro (normale) ou W / D / F */
+.hist-edit-set__type {
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: var(--text-md);
+  font-weight: var(--fw-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.hist-edit-set__type--warmup {
+  background: var(--warning-dim);
+  color: var(--warning);
+}
+
+.hist-edit-set__type--drop,
+.hist-edit-set__type--failure {
+  background: var(--danger-dim);
+  color: var(--danger);
+}
+
+.hist-edit .hist-edit-set__input {
+  padding: var(--space-2);
+  text-align: center;
+  font-weight: var(--fw-medium);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Série à durée (gainage…) : la durée, non modifiable, à la place des champs */
+.hist-edit-set__duration {
+  grid-column: 2 / 4;
+  text-align: center;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hist-edit-set__check {
+  font-size: 24px;
+  color: var(--text-disabled);
+}
+
+.hist-edit-set__check--on {
+  color: var(--success);
+}
+
+.hist-edit-set__delete {
+  color: var(--danger);
+  font-size: var(--text-md);
+}
+
+.hist-edit-set__type:active,
+.hist-edit-set__check:active,
+.hist-edit-set__delete:active {
+  transform: scale(0.94);
+}
+
+/* « + Ajouter une série » */
+.hist-edit__add-set {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 44px;
+  border-radius: var(--radius-md);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-semi);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hist-edit__add-set:active {
+  opacity: 0.8;
+}
+
+.hist-edit__note {
+  resize: vertical;
+  line-height: 1.4;
 }
 
 

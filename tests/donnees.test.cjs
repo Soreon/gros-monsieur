@@ -858,15 +858,13 @@ module.exports = [
       assert.strictEqual(sessions[0].prCount, 1);
       assert.strictEqual(sessions[0].totalVolume, 500);
 
-      // Le bilan est aujourd'hui une alerte native ; s'il change de forme
-      // (modale, toast), adapter cette vérification.
-      for (let i = 0; i < 20 && h.dialogs.length === 0; i++) await page.waitForTimeout(100);
-      const summary = h.dialogs.at(-1);
-      if (summary) {
-        assert.strictEqual(summary.message, '1 séance importée, 0 exercice créé, 0 doublon ignoré');
-      } else {
-        console.log('        (bilan d\'import non vérifié : aucune alerte native)');
-      }
+      // Le bilan s'affiche dans un dialogue de l'appli (plus d'alerte native).
+      await page.waitForSelector('#modal-overlay .dialog');
+      assert.strictEqual(
+        (await page.locator('.dialog__message').innerText()).trim(),
+        '1 séance importée, 0 exercice créé, 0 doublon ignoré'
+      );
+      assert.deepStrictEqual(h.dialogs, [], 'aucune alerte native');
     },
   },
 

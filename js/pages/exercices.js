@@ -1,828 +1,642 @@
-import { t } from '../i18n.js';
-import {
-  uid,
-  escapeHtml,
-  colorForId,
-  normalize,
-  groupLetter,
-} from '../utils/helpers.js';
-import {
-  dbGetAllExercises,
-  dbPutExercise,
-  dbDelete,
-  dbGetByIndex,
-} from '../db.js';
-import { openModal, closeModal } from '../components/modal.js';
+// =============================================================================
+// js/pages/exercices.js — Onglet Exercices : liste, et fiche d'un exercice
+// =============================================================================
+//
+// Deux vues, deux adresses :
+//   #exercices        la liste (recherche, filtre par partie du corps, tri, archives)
+//   #exercices/<id>   la fiche d'un exercice (js/pages/exercice-fiche.js)
+//
+// Le routeur recrée la page à chaque changement d'adresse : passer de la liste
+// à une fiche puis revenir construit donc une nouvelle instance. Ce qui doit
+// survivre à cet aller-retour (recherche, filtre, tri, archives) vit dans
+// `listState`, au niveau du module ; le défilement est mémorisé par le routeur.
+//
+// Création, modification, archivage et suppression passent par
+// js/pages/exercice-form.js, partagé avec la fiche.
 
-// ── Constantes ────────────────────────────────────────────────────────────────
+import { t, tn, getLocale } from '../i18n.js';
+import { escapeHtml, colorForId, normalize, groupLetter } from '../utils/helpers.js';
+import { dbGetAllExercises } from '../db.js';
+import { navigate } from '../router.js';
+import { isModalOpen } from '../components/modal.js';
+import { choiceDialog } from '../components/dialog.js';
+import { showToast } from '../components/toast.js';
+import ExerciceFiche from './exercice-fiche.js';
+import {
+  MUSCLE_GROUPS,
+  muscleLabel,
+  openOptionPicker,
+  openExerciseForm,
+  setExerciseArchived,
+  confirmAndDeleteExercise,
+} from './exercice-form.js';
 
-const CATEGORIES = [
-  { value: 'barbell',     key: 'cat.barbell'     },
-  { value: 'dumbbell',    key: 'cat.dumbbell'    },
-  { value: 'machine',     key: 'cat.machine'     },
-  { value: 'bodyweight',  key: 'cat.bodyweight'  },
-  { value: 'assisted_bw', key: 'cat.assisted_bw' },
-  { value: 'reps_only',   key: 'cat.reps_only'   },
-  { value: 'cardio',      key: 'cat.cardio'      },
-  { value: 'duration',    key: 'cat.duration'    },
+// ── État conservé entre deux instances de la page ────────────────────────────
+
+const listState = {
+  searchQuery:  '',     // ce que l'utilisateur a tapé (non normalisé)
+  searchOpen:   false,
+  filterMuscle: '',     // '' = toutes les parties du corps
+  sortMode:     'az',   // 'az' | 'za' | 'usage'
+  showArchives: false,
+};
+
+/**
+ * Id de l'exercice dont la fiche vient d'être ouverte depuis la liste. La
+ * fiche construite juste après sait ainsi que l'entrée d'historique précédente
+ * est la liste : son bouton « ← » peut faire un vrai retour au lieu d'empiler
+ * une nouvelle entrée.
+ */
+let openedFromList = null;
+
+const SORT_MODES = [
+  { value: 'az',    key: 'exercises.sort_az' },
+  { value: 'za',    key: 'exercises.sort_za' },
+  { value: 'usage', key: 'exercises.sort_usage' },
 ];
 
-const MUSCLE_GROUPS = [
-  { value: 'chest',     key: 'muscle.chest'     },
-  { value: 'back',      key: 'muscle.back'      },
-  { value: 'shoulders', key: 'muscle.shoulders' },
-  { value: 'biceps',    key: 'muscle.biceps'    },
-  { value: 'triceps',   key: 'muscle.triceps'   },
-  { value: 'forearms',  key: 'muscle.forearms'  },
-  { value: 'legs',      key: 'muscle.legs'      },
-  { value: 'glutes',    key: 'muscle.glutes'    },
-  { value: 'core',      key: 'muscle.core'      },
-  { value: 'full_body', key: 'muscle.full_body' },
-  { value: 'cardio',    key: 'muscle.cardio'    },
-  { value: 'other',     key: 'muscle.other'     },
-];
-
-const MUSCLE_NONE = { value: '', key: 'muscle.none' };
+/** Durée d'appui (ms) qui ouvre les actions d'une ligne. */
+const LONG_PRESS_MS = 500;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
- * Trie un tableau d'exercices selon le mode de tri.
+ * Trie des exercices selon le mode choisi, dans la langue active.
  * @param {object[]} exercises
  * @param {'az'|'za'|'usage'} sortMode
  * @returns {object[]}
  */
 function sortExercises(exercises, sortMode) {
+  const collator = new Intl.Collator(getLocale(), { sensitivity: 'base', numeric: true });
+  const byName = (a, b) => collator.compare(String(a.name ?? ''), String(b.name ?? ''));
   return [...exercises].sort((a, b) => {
     if (sortMode === 'usage') {
       const diff = (b.usageCount || 0) - (a.usageCount || 0);
       if (diff !== 0) return diff;
     }
-    if (sortMode === 'za') {
-      return b.name.localeCompare(a.name, 'fr', { sensitivity: 'base' });
-    }
-    return a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
+    return sortMode === 'za' ? byName(b, a) : byName(a, b);
   });
 }
 
 // ── Classe principale ─────────────────────────────────────────────────────────
 
 export default class ExercicesPage {
-  constructor(container) {
+  /**
+   * @param {HTMLElement} container
+   * @param {{ id: string|null }} [params] - `id` : exercice dont afficher la fiche
+   */
+  constructor(container, params = {}) {
     this.container = container;
 
-    // État interne
-    this._exercises    = [];   // tous les exercices chargés
-    this._searchQuery  = '';
-    this._filterMuscle = '';   // '' = pas de filtre
-    this._sortMode     = 'az'; // 'az' | 'za' | 'usage'
-    this._showArchives = false;
-    this._searchOpen   = false;
+    const id = params?.id ?? null;
+    // Vue « fiche » : tout est délégué à ExerciceFiche.
+    this._fiche = id !== null
+      ? new ExerciceFiche(container, { id, fromList: openedFromList === id })
+      : null;
+    openedFromList = null;
 
-    // Timers & refs pour long press
+    this._exercises   = [];    // tous les exercices chargés
+    this._destroyed   = false;
+    this._renderToken = 0;     // invalide un rendu dépassé par un plus récent
+    this._listeners   = null;  // AbortController des écouteurs de la liste
+    this._form        = null;  // formulaire ouvert ({ close })
+
+    // Appui long
     this._longPressTimer = null;
-    this._longPressTarget = null;
+    this._longPressFired = false;
     this._pressStartX = 0;
     this._pressStartY = 0;
-
-    // Listeners attachés au document / window (pour destroy)
-    this._handlers = {};
   }
 
   // ── Point d'entrée ──────────────────────────────────────────────────────────
 
   async render() {
+    if (this._fiche) return this._fiche.render();
+
+    // Peut être appelée plusieurs fois : les écouteurs du rendu précédent sont
+    // retirés avant d'en poser de nouveaux, et un chargement plus ancien qui
+    // aboutirait après coup est ignoré.
+    const token = ++this._renderToken;
     this.container.innerHTML = this._buildShell();
     this._bindEvents();
-    await this._loadAndRender();
+
+    const exercises = await dbGetAllExercises();
+    if (this._destroyed || token !== this._renderToken) return;
+    this._exercises = exercises;
+    this._renderList();
+  }
+
+  /** Fin de séance : les compteurs d'utilisation et les records ont changé. */
+  async onSessionComplete() {
+    if (this._fiche) return this._fiche.refresh();
+    await this._reload();
   }
 
   destroy() {
-    // Retirer les listeners globaux
-    if (this._handlers.docClick) {
-      document.removeEventListener('click', this._handlers.docClick);
+    this._destroyed = true;
+    if (this._fiche) {
+      this._fiche.destroy();
+      return;
     }
-    if (this._handlers.docKeydown) {
-      document.removeEventListener('keydown', this._handlers.docKeydown);
-    }
-    // Retirer les listeners attachés au container partagé
-    if (this._handlers.containerClick) {
-      this.container.removeEventListener('click', this._handlers.containerClick);
-    }
-    if (this._handlers.containerInput) {
-      this.container.removeEventListener('input', this._handlers.containerInput);
-    }
-    if (this._handlers.containerPointerDown) {
-      this.container.removeEventListener('pointerdown', this._handlers.containerPointerDown);
-    }
-    if (this._handlers.containerPointerUp) {
-      this.container.removeEventListener('pointerup', this._handlers.containerPointerUp);
-    }
-    if (this._handlers.containerPointerCancel) {
-      this.container.removeEventListener('pointercancel', this._handlers.containerPointerCancel);
-    }
-    if (this._handlers.containerPointerMove) {
-      this.container.removeEventListener('pointermove', this._handlers.containerPointerMove);
-    }
-    this._handlers = {};
-    // Fermer toute modale ouverte
-    closeModal();
-    // Nettoyer le timer de long press
-    clearTimeout(this._longPressTimer);
-    this._longPressTimer = null;
+    this._listeners?.abort();
+    this._listeners = null;
+    this._form?.close();
+    this._form = null;
+    this._cancelLongPress();
   }
 
   // ── Shell HTML ───────────────────────────────────────────────────────────────
 
   _buildShell() {
+    const searching = listState.searchOpen;
+    const iconBtn = (id, action, label, icon, extra = '') => `
+      <button type="button" class="btn btn--icon ex-icon-btn" id="${id}" data-action="${action}"
+              aria-label="${escapeHtml(label)}" ${extra}>
+        <i class="fa-solid ${icon}" aria-hidden="true"></i>
+      </button>`;
+
     return `
       <div class="page" id="ex-page">
-        <div class="page-header" id="ex-header" style="position:relative;">
-          <h1 class="page-title" id="ex-title">${t('exercises.title')}</h1>
-          <div class="search-bar" id="ex-search-bar">
+        <div class="page-header ex-header" id="ex-header">
+          <h1 class="page-title${searching ? ' hidden' : ''}" id="ex-title">${escapeHtml(t('exercises.title'))}</h1>
+          <div class="search-bar${searching ? ' search-bar--open' : ''}" id="ex-search-bar" role="search">
             <input
               type="search"
               class="search-bar__input"
               id="ex-search-input"
-              placeholder="${t('exercises.search_ph')}"
+              placeholder="${escapeHtml(t('exercises.search_ph'))}"
+              aria-label="${escapeHtml(t('exercises.search_ph'))}"
+              value="${escapeHtml(listState.searchQuery)}"
               autocomplete="off"
               autocorrect="off"
+              autocapitalize="off"
               spellcheck="false"
+              enterkeyhint="search"
             >
-            <button class="btn btn--icon search-bar__close" id="ex-search-close" aria-label="${t('action.close')}">
-              <i class="fa-solid fa-xmark"></i>
-            </button>
+            ${iconBtn('ex-search-close', 'close-search', t('action.close'), 'fa-xmark')}
           </div>
-          <div class="page-actions" id="ex-actions">
-            <button class="btn btn--icon" id="ex-btn-search" aria-label="${t('action.search')}">
-              <i class="fa-solid fa-magnifying-glass"></i>
-            </button>
-            <button class="btn btn--icon" id="ex-btn-filter" aria-label="${t('action.filter')}">
-              <i class="fa-solid fa-sliders"></i>
-            </button>
-            <span id="ex-filter-badge" class="filter-badge hidden"></span>
-            <button class="btn btn--icon" id="ex-btn-sort" aria-label="${t('action.sort')}">
-              <i class="fa-solid fa-arrow-up-arrow-down"></i>
-            </button>
-            <div class="page-actions__menu" style="position:relative;">
-              <button class="btn btn--icon" id="ex-btn-menu" aria-label="Plus">
-                <i class="fa-solid fa-ellipsis-vertical"></i>
-              </button>
-              <div class="context-menu hidden" id="ex-context-menu">
-                <div class="context-menu__item" data-action="create-exercise">
-                  <i class="fa-solid fa-plus"></i>
-                  ${t('exercises.create')}
-                </div>
-                <div class="context-menu__item" data-action="toggle-archives" id="ex-menu-archives-item">
-                  <i class="fa-solid fa-box-archive"></i>
-                  ${t('exercises.archives')}
-                </div>
-              </div>
-            </div>
+          <div class="page-actions ex-actions${searching ? ' hidden' : ''}" id="ex-actions">
+            ${iconBtn('ex-btn-search', 'open-search', t('action.search'), 'fa-magnifying-glass')}
+            ${iconBtn('ex-btn-filter', 'open-filter', t('action.filter'), 'fa-sliders', 'aria-haspopup="dialog"')}
+            ${iconBtn('ex-btn-sort', 'open-sort', t('action.sort'), 'fa-arrow-up-arrow-down', 'aria-haspopup="dialog"')}
+            ${iconBtn('ex-btn-menu', 'open-menu', t('exercises.menu'), 'fa-ellipsis-vertical', 'aria-haspopup="dialog"')}
           </div>
         </div>
+        <div class="ex-chips hidden" id="ex-chips"></div>
         <div id="ex-list-container"></div>
       </div>`;
   }
 
   // ── Chargement et rendu de la liste ──────────────────────────────────────────
 
-  async _loadAndRender() {
-    this._exercises = await dbGetAllExercises();
+  async _reload() {
+    const exercises = await dbGetAllExercises();
+    if (this._destroyed) return;
+    this._exercises = exercises;
     this._renderList();
+  }
+
+  /** Exercices à afficher : archives ou non, filtre, recherche, tri. */
+  _visibleExercises() {
+    let exercises = this._exercises.filter(
+      (ex) => (ex.isArchived === true) === listState.showArchives
+    );
+
+    if (listState.filterMuscle) {
+      exercises = exercises.filter((ex) => ex.muscleGroup === listState.filterMuscle);
+    }
+
+    // Recherche insensible à la casse et aux accents, sur tous les mots saisis
+    const tokens = normalize(listState.searchQuery).split(/\s+/).filter(Boolean);
+    if (tokens.length > 0) {
+      exercises = exercises.filter((ex) => {
+        const name = normalize(String(ex.name ?? ''));
+        return tokens.every((token) => name.includes(token));
+      });
+    }
+
+    return sortExercises(exercises, listState.sortMode);
   }
 
   _renderList() {
     const container = document.getElementById('ex-list-container');
     if (!container) return;
 
-    let exercises = this._showArchives
-      ? this._exercises.filter(ex => ex.isArchived === true)
-      : this._exercises.filter(ex => !ex.isArchived);
+    this._renderChips();
 
-    // Filtre par groupe musculaire
-    if (this._filterMuscle) {
-      exercises = exercises.filter(ex => ex.muscleGroup === this._filterMuscle);
-    }
-
-    // Filtre par recherche
-    if (this._searchQuery) {
-      const q = normalize(this._searchQuery);
-      exercises = exercises.filter(ex => normalize(ex.name).includes(q));
-    }
-
-    // Tri
-    exercises = sortExercises(exercises, this._sortMode);
-
-    // Mise à jour du badge filtre
-    this._updateFilterBadge();
-
-    // Mise à jour du label archives dans le menu
-    const archivesItem = document.getElementById('ex-menu-archives-item');
-    if (archivesItem) {
-      archivesItem.innerHTML = `
-        <i class="fa-solid fa-box-archive"></i>
-        ${this._showArchives ? t('exercises.archives_title') + ' ✓' : t('exercises.archives')}`;
-    }
+    const exercises = this._visibleExercises();
+    const query = listState.searchQuery.trim();
 
     if (exercises.length === 0) {
-      container.innerHTML = `
-        <div class="empty-state">
-          <i class="fa-solid fa-dumbbell empty-state__icon"></i>
-          <p class="empty-state__title">${t('exercises.empty_search')}</p>
-          <p class="empty-state__text">${this._searchQuery ? escapeHtml(normalize(this._searchQuery)) : ''}</p>
-        </div>`;
+      container.innerHTML = this._emptyStateHtml(query);
       return;
     }
 
-    // Affichage : plat si recherche active, sinon groupé par lettre
-    if (this._searchQuery) {
-      container.innerHTML = `
-        <div class="exercises-list">
-          <div class="exercises-group">
-            <div class="exercises-group__items">
-              ${exercises.map(ex => this._buildExerciseItem(ex)).join('')}
-            </div>
-          </div>
-        </div>`;
-    } else {
-      // Grouper par lettre
-      const groups = new Map();
-      for (const ex of exercises) {
-        const letter = groupLetter(ex.name);
-        if (!groups.has(letter)) groups.set(letter, []);
-        groups.get(letter).push(ex);
-      }
-
-      const groupsHtml = [...groups.entries()].map(([letter, items]) => `
+    const flat = (items) => `
+      <div class="exercises-list">
         <div class="exercises-group">
-          <div class="exercises-group__letter">${letter}</div>
           <div class="exercises-group__items">
-            ${items.map(ex => this._buildExerciseItem(ex)).join('')}
+            ${items.map((ex) => this._buildExerciseItem(ex)).join('')}
           </div>
-        </div>`).join('');
+        </div>
+      </div>`;
 
-      container.innerHTML = `<div class="exercises-list">${groupsHtml}</div>`;
+    // Regroupement par lettre seulement pour un tri alphabétique sans
+    // recherche : trié par utilisation, deux exercices voisins n'ont pas la
+    // même initiale.
+    if (query || listState.sortMode === 'usage') {
+      container.innerHTML = flat(exercises);
+      return;
     }
-  }
 
-  _buildExerciseItem(ex) {
-    const initial = ex.name.trim().charAt(0).toUpperCase() || '?';
-    const color   = colorForId(ex.id);
-    const muscle  = ex.muscleGroup ? t(`muscle.${ex.muscleGroup}`) : '';
-    const countHtml = (ex.usageCount && ex.usageCount > 0)
-      ? `<span class="exercise-item__count badge badge--accent">${ex.usageCount}</span>`
-      : '';
-    const archivedClass = ex.isArchived ? ' exercise-item--archived' : '';
+    const groups = new Map();
+    for (const ex of exercises) {
+      const letter = groupLetter(String(ex.name ?? ''));
+      if (!groups.has(letter)) groups.set(letter, []);
+      groups.get(letter).push(ex);
+    }
 
-    return `
-      <div
-        class="exercise-item${archivedClass}"
-        data-id="${escapeHtml(ex.id)}"
-        data-action="open-exercise"
-      >
-        <div class="exercise-item__icon" style="background:${color}22;color:${color};">
-          ${escapeHtml(initial)}
-        </div>
-        <div class="exercise-item__body">
-          <div class="exercise-item__name">${escapeHtml(ex.name)}</div>
-          <div class="exercise-item__meta">${muscle}</div>
-        </div>
-        ${countHtml}
-        <i class="fa-solid fa-chevron-right exercise-item__arrow" style="color:var(--text-disabled);font-size:12px;flex-shrink:0;"></i>
+    container.innerHTML = `
+      <div class="exercises-list">
+        ${[...groups.entries()].map(([letter, items]) => `
+          <div class="exercises-group">
+            <div class="exercises-group__letter">${escapeHtml(letter)}</div>
+            <div class="exercises-group__items">
+              ${items.map((ex) => this._buildExerciseItem(ex)).join('')}
+            </div>
+          </div>`).join('')}
       </div>`;
   }
 
-  // ── Badge filtre ─────────────────────────────────────────────────────────────
+  /** État vide : dit pourquoi la liste est vide (recherche, filtre, archives). */
+  _emptyStateHtml(query) {
+    let icon  = 'fa-dumbbell';
+    let title = t('exercises.empty_search');
+    let text  = '';
 
-  _updateFilterBadge() {
-    const badge = document.getElementById('ex-filter-badge');
-    if (!badge) return;
-    if (this._filterMuscle) {
-      const label = t(`muscle.${this._filterMuscle}`);
-      badge.innerHTML = `${label} <button class="filter-badge__clear" data-action="clear-filter" aria-label="${t('action.close')}"><i class="fa-solid fa-xmark"></i></button>`;
-      badge.classList.remove('hidden');
-    } else {
-      badge.innerHTML = '';
-      badge.classList.add('hidden');
+    if (query) {
+      icon = 'fa-magnifying-glass';
+      // La saisie telle que l'utilisateur l'a tapée, pas sa forme normalisée
+      text = t('exercises.empty_search_for', { query });
+    } else if (listState.filterMuscle) {
+      text = t('exercises.empty_filter', { name: muscleLabel(listState.filterMuscle) });
+    } else if (listState.showArchives) {
+      icon  = 'fa-box-archive';
+      title = t('exercises.empty_archives');
+      text  = t('exercises.empty_archives_sub');
     }
+
+    return `
+      <div class="empty-state">
+        <i class="fa-solid ${icon} empty-state__icon" aria-hidden="true"></i>
+        <p class="empty-state__title">${escapeHtml(title)}</p>
+        ${text ? `<p class="empty-state__text">${escapeHtml(text)}</p>` : ''}
+      </div>`;
   }
 
-  // ── Binding des événements ───────────────────────────────────────────────────
+  _buildExerciseItem(ex) {
+    const name    = String(ex.name ?? '');
+    const initial = name.trim().charAt(0).toUpperCase() || '?';
+    const color   = colorForId(String(ex.id));
+    const meta    = [
+      muscleLabel(ex.muscleGroup),
+      ex.isCustom === true ? t('exercises.detail_custom') : '',
+    ].filter(Boolean).join(' · ');
+    const count = ex.usageCount > 0
+      ? `<span class="exercise-item__count badge badge--accent">
+           <span aria-hidden="true">${ex.usageCount}</span>
+           <span class="sr-only">${escapeHtml(tn('exercises.usage_count', ex.usageCount))}</span>
+         </span>`
+      : '';
+
+    // Un vrai bouton : atteignable au clavier, activable par Entrée ou Espace.
+    return `
+      <button type="button"
+              class="exercise-item ex-row${ex.isArchived ? ' exercise-item--archived' : ''}"
+              data-action="open-exercise" data-id="${escapeHtml(ex.id)}">
+        <span class="exercise-item__icon" style="background:${color}22;color:${color};" aria-hidden="true">${escapeHtml(initial)}</span>
+        <span class="exercise-item__body">
+          <span class="exercise-item__name">${escapeHtml(name)}</span>
+          <span class="exercise-item__meta">${escapeHtml(meta)}</span>
+        </span>
+        ${count}
+        <i class="fa-solid fa-chevron-right ex-row__arrow" aria-hidden="true"></i>
+      </button>`;
+  }
+
+  // ── Rappel des filtres actifs ────────────────────────────────────────────────
+
+  /** Rangée sous l'en-tête : filtre et mode « archives » actifs, retirables d'un appui. */
+  _renderChips() {
+    const row = document.getElementById('ex-chips');
+    if (!row) return;
+
+    const chips = [];
+    if (listState.filterMuscle) {
+      const label = muscleLabel(listState.filterMuscle);
+      chips.push(`
+        <button type="button" class="ex-chip" data-action="clear-filter"
+                aria-label="${escapeHtml(t('exercises.clear_filter', { name: label }))}">
+          <span>${escapeHtml(label)}</span>
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+        </button>`);
+    }
+    if (listState.showArchives) {
+      chips.push(`
+        <button type="button" class="ex-chip" data-action="hide-archives"
+                aria-label="${escapeHtml(t('exercises.hide_archives'))}">
+          <i class="fa-solid fa-box-archive" aria-hidden="true"></i>
+          <span>${escapeHtml(t('exercises.archives_title'))}</span>
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+        </button>`);
+    }
+
+    row.innerHTML = chips.join('');
+    row.classList.toggle('hidden', chips.length === 0);
+  }
+
+  // ── Écouteurs ────────────────────────────────────────────────────────────────
 
   _bindEvents() {
-    // Délégation principale sur le container
-    this._handlers.containerClick = (e) => this._onContainerClick(e);
-    this.container.addEventListener('click', this._handlers.containerClick);
+    // Un seul jeu d'écouteurs à la fois, même si render() est rappelée.
+    this._listeners?.abort();
+    this._listeners = new AbortController();
+    const { signal } = this._listeners;
+    const on = (target, type, handler) => target.addEventListener(type, handler, { signal });
 
-    // Fermer le menu contextuel en cliquant ailleurs
-    this._handlers.docClick = (e) => {
-      const menu = document.getElementById('ex-context-menu');
-      if (menu && !menu.classList.contains('hidden')) {
-        if (!menu.contains(e.target) && !e.target.closest('#ex-btn-menu')) {
-          menu.classList.add('hidden');
-        }
-      }
-    };
-    document.addEventListener('click', this._handlers.docClick);
+    on(this.container, 'click', (e) => this._onClick(e));
 
-    // Touche Echap (la fermeture des modales est gérée par le composant modal)
-    this._handlers.docKeydown = (e) => {
-      if (e.key === 'Escape') {
-        if (this._searchOpen) this._closeSearch();
-      }
-    };
-    document.addEventListener('keydown', this._handlers.docKeydown);
+    on(this.container, 'input', (e) => {
+      if (e.target.id !== 'ex-search-input') return;
+      listState.searchQuery = e.target.value;
+      this._renderList();
+    });
 
-    // Recherche (input)
-    this._handlers.containerInput = (e) => {
-      if (e.target.id === 'ex-search-input') {
-        this._searchQuery = e.target.value.trim();
-        this._renderList();
-      }
-    };
-    this.container.addEventListener('input', this._handlers.containerInput);
+    // Échap ferme la recherche — sauf si une modale est ouverte : c'est elle
+    // que la touche ferme.
+    on(document, 'keydown', (e) => {
+      if (e.key === 'Escape' && listState.searchOpen && !isModalOpen()) this._closeSearch();
+    });
 
-    // Long press pour archiver
-    this._handlers.containerPointerDown   = (e) => this._onPointerDown(e);
-    this._handlers.containerPointerUp     = (e) => this._onPointerUp(e);
-    this._handlers.containerPointerCancel = () => this._onPointerUp();
-    this._handlers.containerPointerMove   = (e) => {
-      // Annuler seulement si le doigt se déplace au-delà d'un seuil
+    // Appui long sur une ligne : raccourci vers les actions de l'exercice
+    // (toutes accessibles aussi depuis sa fiche).
+    on(this.container, 'pointerdown', (e) => this._onPointerDown(e));
+    on(this.container, 'pointermove', (e) => {
       if (this._longPressTimer === null) return;
-      const dx = Math.abs(e.clientX - this._pressStartX);
-      const dy = Math.abs(e.clientY - this._pressStartY);
-      if (dx > 8 || dy > 8) {
-        clearTimeout(this._longPressTimer);
-        this._longPressTimer = null;
+      // Le doigt glisse : c'est un défilement, pas un appui long
+      if (Math.abs(e.clientX - this._pressStartX) > 8 || Math.abs(e.clientY - this._pressStartY) > 8) {
+        this._cancelLongPress();
       }
-    };
-    this.container.addEventListener('pointerdown',   this._handlers.containerPointerDown);
-    this.container.addEventListener('pointerup',     this._handlers.containerPointerUp);
-    this.container.addEventListener('pointercancel', this._handlers.containerPointerCancel);
-    this.container.addEventListener('pointermove',   this._handlers.containerPointerMove);
+    });
+    on(this.container, 'pointerup', () => {
+      this._cancelLongPress();
+      // Le clic de relâchement d'un appui long arrive juste après : passé ce
+      // délai, la marque ne doit plus avaler un vrai clic (ou Entrée au clavier).
+      if (this._longPressFired) setTimeout(() => { this._longPressFired = false; }, 400);
+    });
+    on(this.container, 'pointercancel', () => this._cancelLongPress());
+    // Pas de menu du navigateur par-dessus nos actions
+    on(this.container, 'contextmenu', (e) => {
+      if (e.target.closest?.('.ex-row')) e.preventDefault();
+    });
   }
 
-  // ── Gestionnaire de clic principal (délégation) ──────────────────────────────
-
-  _onContainerClick(e) {
-    // Boutons du header identifiés par leur ID
-    if (e.target.closest('#ex-btn-search')) {
-      this._openSearch();
-      return;
-    }
-    if (e.target.closest('#ex-search-close')) {
-      this._closeSearch();
-      return;
-    }
-    if (e.target.closest('#ex-btn-filter')) {
-      this._openFilterPicker();
-      return;
-    }
-    if (e.target.closest('#ex-btn-sort')) {
-      this._openSortPicker();
-      return;
-    }
-    if (e.target.closest('#ex-btn-menu')) {
-      this._toggleContextMenu();
-      return;
-    }
-
-    // Délégation par data-action pour les éléments de la liste et du menu
+  _onClick(e) {
     const target = e.target.closest('[data-action]');
-    if (!target) return;
+    if (!target || !this.container.contains(target)) return;
 
-    const action = target.dataset.action;
-
-    switch (action) {
+    switch (target.dataset.action) {
       case 'open-exercise':
-        // Comportement extensible (ex : naviguer vers la fiche détail)
+        // Le clic qui suit le relâchement d'un appui long n'ouvre pas la fiche
+        if (this._longPressFired) {
+          this._longPressFired = false;
+          return;
+        }
+        this._openExercise(target.dataset.id);
+        break;
+      case 'open-search':
+        this._openSearch();
+        break;
+      case 'close-search':
+        this._closeSearch();
+        break;
+      case 'open-filter':
+        this._openFilterPicker();
+        break;
+      case 'open-sort':
+        this._openSortPicker();
+        break;
+      case 'open-menu':
+        this._openMenu();
         break;
       case 'clear-filter':
-        e.stopPropagation();
-        this._filterMuscle = '';
+        listState.filterMuscle = '';
         this._renderList();
+        document.getElementById('ex-btn-filter')?.focus({ preventScroll: true });
         break;
-      case 'create-exercise':
-        document.getElementById('ex-context-menu')?.classList.add('hidden');
-        this._openCreateForm();
-        break;
-      case 'toggle-archives':
-        document.getElementById('ex-context-menu')?.classList.add('hidden');
-        this._showArchives = !this._showArchives;
+      case 'hide-archives':
+        listState.showArchives = false;
         this._renderList();
-        break;
-      case 'archive-exercise':
-        this._archiveExercise(target.dataset.id, true);
-        break;
-      case 'restore-exercise':
-        this._archiveExercise(target.dataset.id, false);
-        break;
-      case 'delete-exercise':
-        this._deleteExercise(target.dataset.id);
+        document.getElementById('ex-btn-menu')?.focus({ preventScroll: true });
         break;
     }
+  }
+
+  // ── Fiche ────────────────────────────────────────────────────────────────────
+
+  _openExercise(id) {
+    if (!id) return;
+    openedFromList = id;
+    navigate('exercices', id);
   }
 
   // ── Recherche ────────────────────────────────────────────────────────────────
 
+  _setSearchOpen(open) {
+    listState.searchOpen = open;
+    document.getElementById('ex-title')?.classList.toggle('hidden', open);
+    document.getElementById('ex-actions')?.classList.toggle('hidden', open);
+    document.getElementById('ex-search-bar')?.classList.toggle('search-bar--open', open);
+  }
+
   _openSearch() {
-    this._searchOpen = true;
-    const title   = document.getElementById('ex-title');
-    const actions = document.getElementById('ex-actions');
-    const bar     = document.getElementById('ex-search-bar');
-    if (title)   title.classList.add('hidden');
-    if (actions) actions.classList.add('hidden');
-    if (bar)     bar.classList.add('search-bar--open');
-    const input = document.getElementById('ex-search-input');
-    if (input)   input.focus();
+    this._setSearchOpen(true);
+    document.getElementById('ex-search-input')?.focus();
   }
 
   _closeSearch() {
-    this._searchOpen   = false;
-    this._searchQuery  = '';
-    const title   = document.getElementById('ex-title');
-    const actions = document.getElementById('ex-actions');
-    const bar     = document.getElementById('ex-search-bar');
-    const input   = document.getElementById('ex-search-input');
-    if (title)   title.classList.remove('hidden');
-    if (actions) actions.classList.remove('hidden');
-    if (bar)     bar.classList.remove('search-bar--open');
-    if (input)   input.value = '';
+    listState.searchQuery = '';
+    const input = document.getElementById('ex-search-input');
+    if (input) input.value = '';
+    this._setSearchOpen(false);
     this._renderList();
+    document.getElementById('ex-btn-search')?.focus({ preventScroll: true });
   }
 
-  // ── Menu contextuel ──────────────────────────────────────────────────────────
-
-  _toggleContextMenu() {
-    const menu = document.getElementById('ex-context-menu');
-    if (!menu) return;
-    menu.classList.toggle('hidden');
-  }
-
-  // ── Picker filtre ────────────────────────────────────────────────────────────
+  // ── Filtre, tri, menu ────────────────────────────────────────────────────────
 
   _openFilterPicker() {
-    const options = [MUSCLE_NONE, ...MUSCLE_GROUPS].map(mg => `
-      <div class="picker-option${this._filterMuscle === mg.value ? ' picker-option--selected' : ''}"
-           data-action="pick-filter"
-           data-value="${mg.value}">
-        <span class="picker-option__label">${t(mg.key)}</span>
-        ${this._filterMuscle === mg.value
-          ? '<i class="fa-solid fa-check picker-option__check"></i>'
-          : ''}
-      </div>`).join('');
-
-    openModal(`
-      <div class="modal picker-modal">
-        <div class="modal__handle"></div>
-        <div class="modal__title">${t('exercises.muscle_group')}</div>
-        <div class="picker-modal__options">
-          ${options}
-        </div>
-      </div>`, {
-      onClick: (e) => {
-        const opt = e.target.closest('[data-action="pick-filter"]');
-        if (opt) {
-          this._filterMuscle = opt.dataset.value;
-          closeModal();
-          this._renderList();
-        }
+    openOptionPicker({
+      title:   t('exercises.muscle_group'),
+      options: [
+        { value: '', label: t('exercises.filter_all') },
+        ...MUSCLE_GROUPS.map((value) => ({ value, label: muscleLabel(value) })),
+      ],
+      current: listState.filterMuscle,
+      onPick: (value) => {
+        listState.filterMuscle = value;
+        this._renderList();
+        // La modale fermée, le focus revient au bouton qui l'a ouverte (clavier)
+        document.getElementById('ex-btn-filter')?.focus({ preventScroll: true });
       },
     });
   }
-
-  // ── Picker tri ───────────────────────────────────────────────────────────────
 
   _openSortPicker() {
-    const sortLabels = {
-      az:    'A \u2192 Z',
-      za:    'Z \u2192 A',
-      usage: 'Plus utilisé',
-    };
-
-    const options = Object.entries(sortLabels).map(([value, label]) => `
-      <div class="picker-option${this._sortMode === value ? ' picker-option--selected' : ''}"
-           data-action="pick-sort"
-           data-value="${value}">
-        <span class="picker-option__label">${label}</span>
-        ${this._sortMode === value
-          ? '<i class="fa-solid fa-check picker-option__check"></i>'
-          : ''}
-      </div>`).join('');
-
-    openModal(`
-      <div class="modal picker-modal">
-        <div class="modal__handle"></div>
-        <div class="modal__title">${t('action.sort')}</div>
-        <div class="picker-modal__options">
-          ${options}
-        </div>
-      </div>`, {
-      onClick: (e) => {
-        const opt = e.target.closest('[data-action="pick-sort"]');
-        if (opt) {
-          this._sortMode = opt.dataset.value;
-          closeModal();
-          this._renderList();
-        }
+    openOptionPicker({
+      title:   t('action.sort'),
+      options: SORT_MODES.map(({ value, key }) => ({ value, label: t(key) })),
+      current: listState.sortMode,
+      onPick: (value) => {
+        listState.sortMode = value;
+        this._renderList();
+        document.getElementById('ex-btn-sort')?.focus({ preventScroll: true });
       },
     });
   }
 
-  // ── Formulaire de création ────────────────────────────────────────────────────
-
-  _openCreateForm() {
-    // État du formulaire
-    let formName     = '';
-    let formCategory = 'barbell';
-    let formMuscle   = '';
-
-    const renderForm = () => {
-      const catLabel    = t(`cat.${formCategory}`);
-      const muscleLabel = formMuscle ? t(`muscle.${formMuscle}`) : t('muscle.none');
-      const saveDisabled = !formName.trim() ? 'disabled' : '';
-
-      const { el } = openModal(`
-        <div class="modal exercise-form" id="ex-create-modal">
-          <div class="exercise-form__header">
-            <button class="btn btn--ghost" data-action="form-cancel">
-              <i class="fa-solid fa-xmark"></i> ${t('action.cancel')}
-            </button>
-            <span class="modal__title" style="margin:0;font-size:var(--text-lg);">${t('exercises.new_title')}</span>
-            <button class="btn btn--ghost" data-action="form-save" ${saveDisabled}>
-              <i class="fa-solid fa-check"></i> ${t('action.save')}
-            </button>
-          </div>
-          <div class="exercise-form__body">
-            <div class="input-group">
-              <label class="input-label" for="ex-form-name">${t('exercises.name')}</label>
-              <input
-                class="input"
-                id="ex-form-name"
-                type="text"
-                placeholder="${t('exercises.name_ph')}"
-                value="${escapeHtml(formName)}"
-                autocomplete="off"
-                autocorrect="off"
-                spellcheck="false"
-              >
-              <p class="exercise-form__error hidden" id="ex-form-error"></p>
-            </div>
-            <div class="input-group" style="margin-top:var(--space-4);">
-              <label class="input-label">${t('exercises.category')}</label>
-              <button class="select-btn btn btn--secondary btn--full" data-action="form-pick-category" style="justify-content:space-between;">
-                <span>${catLabel}</span>
-                <i class="fa-solid fa-chevron-right"></i>
-              </button>
-            </div>
-            <div class="input-group" style="margin-top:var(--space-4);">
-              <label class="input-label">${t('exercises.muscle_group')}</label>
-              <button class="select-btn btn btn--secondary btn--full" data-action="form-pick-muscle" style="justify-content:space-between;">
-                <span>${muscleLabel}</span>
-                <i class="fa-solid fa-chevron-right"></i>
-              </button>
-            </div>
-          </div>
-        </div>`, {
-        // Clic sur le fond → fermeture (dismissible par défaut)
-        onClick: async (e) => {
-          const btn = e.target.closest('[data-action]');
-          if (!btn) return;
-
-          switch (btn.dataset.action) {
-            case 'form-cancel':
-              closeModal();
-              break;
-
-            case 'form-save':
-              if (!formName.trim()) return;
-              await this._saveExercise({ name: formName.trim(), category: formCategory, muscleGroup: formMuscle });
-              break;
-
-            case 'form-pick-category':
-              this._openCategoryPicker(
-                formCategory,
-                (val) => { formCategory = val; renderForm(); }
-              );
-              break;
-
-            case 'form-pick-muscle':
-              this._openMusclePicker(
-                formMuscle,
-                (val) => { formMuscle = val; renderForm(); }
-              );
-              break;
-          }
+  async _openMenu() {
+    const choice = await choiceDialog({
+      title: t('exercises.menu'),
+      choices: [
+        { value: 'create', label: t('exercises.create'), icon: 'fa-solid fa-plus' },
+        {
+          value: 'archives',
+          label: listState.showArchives ? t('exercises.hide_archives') : t('exercises.archives'),
+          icon:  'fa-solid fa-box-archive',
         },
-        onInput: (e) => {
-          if (e.target.id !== 'ex-form-name') return;
-          formName = e.target.value;
-          const saveBtn = el.querySelector('[data-action="form-save"]');
-          if (saveBtn) saveBtn.disabled = !formName.trim();
-          // Masquer l'erreur dès que le nom change
-          const errorEl = document.getElementById('ex-form-error');
-          if (errorEl) errorEl.classList.add('hidden');
-        },
-      });
-
-      // Focus sur le champ nom
-      el.querySelector('#ex-form-name')?.focus();
-    };
-
-    renderForm();
-  }
-
-  // ── Picker catégorie (depuis formulaire) ──────────────────────────────────────
-
-  _openCategoryPicker(currentValue, onSelect) {
-    const options = CATEGORIES.map(cat => `
-      <div class="picker-option${currentValue === cat.value ? ' picker-option--selected' : ''}"
-           data-action="pick-cat"
-           data-value="${cat.value}">
-        <span class="picker-option__label">${t(cat.key)}</span>
-        ${currentValue === cat.value
-          ? '<i class="fa-solid fa-check picker-option__check"></i>'
-          : ''}
-      </div>`).join('');
-
-    openModal(`
-      <div class="modal picker-modal">
-        <div class="modal__handle"></div>
-        <div class="modal__title">${t('exercises.category')}</div>
-        <div class="picker-modal__options">
-          ${options}
-        </div>
-      </div>`, {
-      // annuler = garder la valeur et revenir au formulaire
-      onBackdrop: () => onSelect(currentValue),
-      onClick: (e) => {
-        const opt = e.target.closest('[data-action="pick-cat"]');
-        if (opt) onSelect(opt.dataset.value);
-      },
+      ],
     });
-  }
+    if (this._destroyed) return;
 
-  // ── Picker groupe musculaire (depuis formulaire) ──────────────────────────────
-
-  _openMusclePicker(currentValue, onSelect) {
-    const allMuscles = [MUSCLE_NONE, ...MUSCLE_GROUPS];
-    const options = allMuscles.map(mg => `
-      <div class="picker-option${currentValue === mg.value ? ' picker-option--selected' : ''}"
-           data-action="pick-muscle-form"
-           data-value="${mg.value}">
-        <span class="picker-option__label">${t(mg.key)}</span>
-        ${currentValue === mg.value
-          ? '<i class="fa-solid fa-check picker-option__check"></i>'
-          : ''}
-      </div>`).join('');
-
-    openModal(`
-      <div class="modal picker-modal">
-        <div class="modal__handle"></div>
-        <div class="modal__title">${t('exercises.muscle_group')}</div>
-        <div class="picker-modal__options">
-          ${options}
-        </div>
-      </div>`, {
-      // annuler = garder la valeur et revenir au formulaire
-      onBackdrop: () => onSelect(currentValue),
-      onClick: (e) => {
-        const opt = e.target.closest('[data-action="pick-muscle-form"]');
-        if (opt) onSelect(opt.dataset.value);
-      },
-    });
-  }
-
-  // ── Sauvegarde d'un exercice ──────────────────────────────────────────────────
-
-  async _saveExercise({ name, category, muscleGroup }) {
-    const newExercise = {
-      id:          uid(),
-      name:        name,
-      category:    category || 'barbell',
-      muscleGroup: muscleGroup || '',
-      isCustom:    true,
-      isArchived:  false,
-      usageCount:  0,
-      createdAt:   Date.now(),
-    };
-
-    try {
-      await dbPutExercise(newExercise);
-      closeModal();
-      await this._loadAndRender();
-
-      // Scroller vers l'exercice créé
-      requestAnimationFrame(() => {
-        const item = this.container.querySelector(`[data-id="${newExercise.id}"]`);
-        if (item) {
-          item.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          item.classList.add('exercise-item--highlight');
-          setTimeout(() => item.classList.remove('exercise-item--highlight'), 1500);
-        }
-      });
-    } catch (err) {
-      console.error('[Exercices] Erreur sauvegarde :', err);
-      // Doublon de nom (index `name` unique) → feedback dans le formulaire
-      const errorEl = document.getElementById('ex-form-error');
-      if (errorEl) {
-        errorEl.textContent = (err && err.name === 'ConstraintError')
-          ? t('exercises.duplicate_name')
-          : (err && err.message ? err.message : String(err));
-        errorEl.classList.remove('hidden');
-      }
+    if (choice === 'create') {
+      this._openCreateForm();
+    } else if (choice === 'archives') {
+      listState.showArchives = !listState.showArchives;
+      this._renderList();
     }
   }
 
-  // ── Archiver / Restaurer ──────────────────────────────────────────────────────
+  // ── Création, modification ───────────────────────────────────────────────────
 
-  async _archiveExercise(id, archive) {
-    const ex = this._exercises.find(e => e.id === id);
-    if (!ex) return;
-    await dbPutExercise({ ...ex, isArchived: archive });
-    closeModal();
-    await this._loadAndRender();
+  _openCreateForm() {
+    this._form = openExerciseForm({
+      // Pas de message : la nouvelle ligne est amenée à l'écran et surlignée
+      onSaved: async (exercise) => {
+        if (this._destroyed) return;
+        await this._reload();
+        this._reveal(exercise.id);
+      },
+    });
   }
 
-  async _deleteExercise(id) {
-    const ex = this._exercises.find(e => e.id === id);
-    if (!ex || !ex.isCustom) return;
-    await dbDelete('exercises', id);
-    closeModal();
-    await this._loadAndRender();
+  _openEditForm(exercise) {
+    this._form = openExerciseForm({
+      exercise,
+      onSaved: async () => {
+        if (this._destroyed) return;
+        await this._reload();
+        this._reveal(exercise.id);
+      },
+    });
   }
 
-  // ── Long press (archive / restaure) ──────────────────────────────────────────
+  /** Fait défiler jusqu'à un exercice et le signale ; lève les filtres qui le cacheraient. */
+  _reveal(id) {
+    if (this._destroyed) return;
+    const find = () => [...this.container.querySelectorAll('.ex-row')].find((row) => row.dataset.id === id);
+
+    let row = find();
+    if (!row) {
+      const exercise = this._exercises.find((ex) => ex.id === id);
+      if (!exercise) return;
+      listState.searchQuery  = '';
+      listState.filterMuscle = '';
+      listState.showArchives = exercise.isArchived === true;
+      const input = document.getElementById('ex-search-input');
+      if (input) input.value = '';
+      this._setSearchOpen(false);
+      this._renderList();
+      row = find();
+    }
+    if (!row) return;
+
+    row.scrollIntoView({ block: 'center' });
+    row.classList.add('ex-row--highlight');
+    setTimeout(() => row.classList.remove('ex-row--highlight'), 1600);
+  }
+
+  // ── Appui long : actions d'une ligne ─────────────────────────────────────────
 
   _onPointerDown(e) {
-    const item = e.target.closest('.exercise-item');
-    if (!item) return;
+    this._cancelLongPress();
+    this._longPressFired = false;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
 
-    this._pressStartX     = e.clientX;
-    this._pressStartY     = e.clientY;
-    this._longPressTarget = item;
-    this._longPressTimer  = setTimeout(() => {
+    const row = e.target.closest('.ex-row');
+    if (!row) return;
+
+    this._pressStartX = e.clientX;
+    this._pressStartY = e.clientY;
+    this._longPressTimer = setTimeout(() => {
       this._longPressTimer = null;
-      this._showItemActions(item.dataset.id);
-    }, 500);
+      this._longPressFired = true;
+      this._showItemActions(row.dataset.id);
+    }, LONG_PRESS_MS);
   }
 
-  _onPointerUp() {
+  _cancelLongPress() {
     clearTimeout(this._longPressTimer);
     this._longPressTimer = null;
   }
 
-  _showItemActions(id) {
-    const ex = this._exercises.find(e => e.id === id);
-    if (!ex) return;
+  async _showItemActions(id) {
+    const exercise = this._exercises.find((ex) => ex.id === id);
+    if (!exercise) return;
+    const isCustom = exercise.isCustom === true;
 
-    const isArchived = ex.isArchived === true;
-    const isCustom   = ex.isCustom === true;
+    const choices = [
+      { value: 'open', label: t('exercises.open_detail'), icon: 'fa-solid fa-chart-line' },
+    ];
+    if (isCustom) {
+      choices.push({ value: 'edit', label: t('action.edit'), icon: 'fa-solid fa-pen' });
+    }
+    choices.push(exercise.isArchived
+      ? { value: 'restore', label: t('action.restore'), icon: 'fa-solid fa-box-archive' }
+      : { value: 'archive', label: t('action.archive'), icon: 'fa-solid fa-box-archive' });
+    if (isCustom) {
+      choices.push({ value: 'delete', label: t('action.delete'), icon: 'fa-solid fa-trash', danger: true });
+    }
 
-    openModal(`
-      <div class="modal">
-        <div class="modal__handle"></div>
-        <div class="modal__title">${escapeHtml(ex.name)}</div>
-        <div style="display:flex;flex-direction:column;gap:var(--space-2);">
-          ${isArchived
-            ? `<button class="btn btn--full btn--secondary" data-action="restore-exercise" data-id="${id}">
-                 <i class="fa-solid fa-box-archive"></i> ${t('action.restore')}
-               </button>`
-            : `<button class="btn btn--full btn--secondary" data-action="archive-exercise" data-id="${id}">
-                 <i class="fa-solid fa-box-archive"></i> ${t('action.archive')}
-               </button>`
-          }
-          ${isCustom
-            ? `<button class="btn btn--full btn--danger" data-action="delete-exercise" data-id="${id}" style="margin-top:var(--space-2);">
-                 <i class="fa-solid fa-trash"></i> ${t('action.delete')}
-               </button>`
-            : ''
-          }
-          <button class="btn btn--full btn--ghost" data-action="close-modal" style="margin-top:var(--space-2);">
-            ${t('action.cancel')}
-          </button>
-        </div>
-      </div>`, {
-      onClick: async (e) => {
-        const btn = e.target.closest('[data-action]');
-        if (!btn) return;
+    const choice = await choiceDialog({ title: exercise.name, choices });
+    if (this._destroyed) return;
 
-        switch (btn.dataset.action) {
-          case 'archive-exercise':
-            await this._archiveExercise(btn.dataset.id, true);
-            break;
-          case 'restore-exercise':
-            await this._archiveExercise(btn.dataset.id, false);
-            break;
-          case 'delete-exercise':
-            await this._deleteExercise(btn.dataset.id);
-            break;
-          case 'close-modal':
-            closeModal();
-            break;
-        }
-      },
-    });
+    switch (choice) {
+      case 'open':
+        this._openExercise(id);
+        break;
+      case 'edit':
+        this._openEditForm(exercise);
+        break;
+      case 'archive':
+      case 'restore':
+        await setExerciseArchived(id, choice === 'archive');
+        showToast(t(choice === 'archive' ? 'exercises.archived' : 'exercises.restored'));
+        await this._reload();
+        break;
+      case 'delete':
+        if (await confirmAndDeleteExercise(exercise)) await this._reload();
+        break;
+    }
   }
 }
