@@ -20,9 +20,9 @@
  *            assets/fontawesome/webfonts/fa-regular-400.subset.woff2
  *            assets/fontawesome/css/fa-subset.min.css
  *
- * Après régénération : rien d'autre à faire (index.html et sw.js pointent déjà
- * vers fa-subset.min.css et les .subset.woff2), mais penser à bumper
- * CACHE_VERSION dans sw.js pour invalider le precache.
+ * Après régénération : index.html pointe déjà vers fa-subset.min.css et les
+ * .subset.woff2 ; lancer « npm run sw » pour que sw.js prenne la nouvelle
+ * version du cache (tools/build-sw.mjs).
  */
 
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';

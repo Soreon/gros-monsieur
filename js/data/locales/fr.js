@@ -10,6 +10,11 @@ export default {
   'nav.exercises':     'Exercices',
   'nav.measure':       'Mesurer',
 
+  /* ── Mise à jour de l'application (bandeau, js/sw-update.js) ── */
+  'update.available':  'Nouvelle version disponible',
+  'update.reload':     'Recharger',
+  'update.later':      'Plus tard',
+
   /* ── Actions communes ── */
   'action.save':       'Enregistrer',
   'action.cancel':     'Annuler',
