@@ -1,5 +1,40 @@
 apply plugin: 'com.android.application'
 
+/**
+ * Version de l'APK dérivée de package.json (source unique : la version ne se
+ * change qu'à un endroit).
+ *   versionName = "version" telle quelle
+ *   versionCode = majeur × 1 000 000 + mineur × 1 000 + correctif
+ *                 (croissant avec la version ; 1.0.0 → 1 000 000)
+ * Si package.json est illisible ou la version mal formée, le build continue
+ * avec une version de repli plutôt que d'échouer.
+ */
+def readAppVersion = {
+    def fallback = [name: '0.0.0', code: 1]
+    try {
+        def pkg = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json'), 'UTF-8')
+        def name = String.valueOf(pkg.version).trim()
+        def m = name =~ /^(\d+)\.(\d+)\.(\d+)/
+        if (!m.find()) {
+            logger.warn("Version de package.json non reconnue (${name}) : version de repli ${fallback.name}")
+            return fallback
+        }
+        long code = (m.group(1) as long) * 1000000L +
+                    Math.min(m.group(2) as long, 999L) * 1000L +
+                    Math.min(m.group(3) as long, 999L)
+        // Plafond imposé par Android pour versionCode
+        if (code < 1 || code > 2100000000L) {
+            logger.warn("Version ${name} hors des bornes de versionCode : version de repli ${fallback.name}")
+            return fallback
+        }
+        return [name: name, code: code as int]
+    } catch (Exception e) {
+        logger.warn("package.json illisible (${e.message}) : version de repli ${fallback.name}")
+        return fallback
+    }
+}
+def appVersion = readAppVersion()
+
 android {
     namespace = "com.soreon.grosmonsieur"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +42,8 @@ android {
         applicationId "com.soreon.grosmonsieur"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode appVersion.code
+        versionName appVersion.name
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
