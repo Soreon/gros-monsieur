@@ -14,7 +14,8 @@
  */
 
 import { t } from '../i18n.js';
-import { uid, estimate1RM, normalize } from './helpers.js';
+import { uid, normalize } from './helpers.js';
+import { computeDerived } from './stats.js';
 import { dbTransaction } from '../db.js';
 
 /** En-tête exact d'un export CSV Strong (13 colonnes, séparateur ';'). */
@@ -32,15 +33,21 @@ const COL = {
 };
 
 /**
- * Table de traduction des suffixes de matériel Strong → seed, construite
- * d'après les suffixes réellement utilisés par exercises-seed.js :
- *   (Barbell) / (Machine)  → identiques dans le seed (aucune traduction)
- *   (Dumbbell)             → (Haltère) ou (Haltères)
- *   (Cable)                → (Machine)  (Cable Fly/Row/Curl (Machine) du seed)
- *   (Bodyweight)           → (Poids corporel)
+ * Table d'équivalence des suffixes de matériel Strong (en anglais) → catalogue
+ * (en français, voir exercises-seed.js) :
+ *   (Barbell)     → (Barre)
+ *   (Dumbbell)    → (Haltère)
+ *   (Cable)       → (Machine)  (Cable Fly/Row/Curl (Machine) du catalogue)
+ *   (Bodyweight)  → (Poids corporel)
+ *   (Machine)     → identique (aucune traduction)
+ * « (Haltères) » reste accepté : c'était le suffixe de certains exercices
+ * avant l'harmonisation du catalogue, et un exercice de base dont le
+ * renommage a été bloqué par un homonyme personnalisé le porte encore. Pour
+ * la même raison un nom resté en « (Barbell) » se retrouve par égalité stricte.
  * Les motifs et variantes sont exprimés en forme normalisée (normalize()).
  */
 const STRONG_SUFFIX_VARIANTS = [
+  [/\(barbell\)/,    ['(barre)']],
   [/\(dumbbell\)/,   ['(haltere)', '(halteres)']],
   [/\(cable\)/,      ['(machine)']],
   [/\(bodyweight\)/, ['(poids corporel)']],
@@ -326,8 +333,9 @@ export function parseStrongCsv(text) {
  * correspondant :
  *  1. égalité exacte (après trim) ;
  *  2. égalité en forme normalisée (minuscules, sans accents) ;
- *  3. égalité après traduction des suffixes de matériel Strong → seed
- *     (voir STRONG_SUFFIX_VARIANTS).
+ *  3. égalité après traduction des suffixes de matériel Strong → catalogue
+ *     (voir STRONG_SUFFIX_VARIANTS) : « Bench Press (Barbell) » retrouve
+ *     « Bench Press (Barre) ».
  *
  * @param {({name: string}|string)[]} exerciseNames - Noms importés
  * @param {object[]} existingExercises - Exercices existants (seed + persos)
@@ -383,15 +391,16 @@ export function suggestMatches(exerciseNames, existingExercises) {
  *   ce nom (index unique `name`), il est réutilisé au lieu d'être créé.
  * - Déduplication : un workout est ignoré si une session existante — ou déjà
  *   importée dans ce lot — a exactement le même startTime (ms).
- * - PRs chronologiques : sessions existantes + importées fusionnées et triées
- *   par startTime ; un max courant d'e1RM par exercice est maintenu et seuls
- *   les sets IMPORTÉS qui le battent sont marqués isPR (les sessions
- *   existantes ne sont jamais modifiées). Sets 'timer' et weight/reps ≤ 0
- *   sont ignorés du calcul.
- * - usageCount : +1 par séance importée où l'exercice a au moins un set
- *   non-timer (les exercices existants modifiés sont ré-écrits).
+ * - Valeurs dérivées (records, bestSet, totalVolume, prCount, usageCount) :
+ *   calculées par computeDerived() (stats.js, la règle unique de l'appli) sur
+ *   l'historique fusionné, existant + importé. Importer des séances plus
+ *   ANCIENNES que celles déjà en base peut déplacer un record : les séances
+ *   existantes dont une valeur change sont donc réécrites elles aussi, et
+ *   `usageCount` est recompté sur tout l'historique.
  * - Écriture : UNE SEULE transaction ['exercises','sessions'] — atomique,
  *   toute erreur = rien d'écrit.
+ *
+ * Les tableaux et objets reçus ne sont pas modifiés.
  *
  * @param {object} params
  * @param {object[]} params.workouts - Workouts issus de parseStrongCsv
@@ -462,125 +471,59 @@ export async function runImport({ workouts, mapping, existingSessions, existingE
     toImport.push(w);
   }
 
-  // ── Étape 2 : construction des sessions (schéma exact de _finishSession)
+  // ── Étape 2 : construction des sessions (schéma exact de _finishSession).
+  //    Les valeurs dérivées sont posées à l'étape 3.
   const now = Date.now();
-  const sessions = toImport.map((w) => {
-    const exercises = w.exercises.map((we) => {
+  const sessions = toImport.map((w) => ({
+    id:          uid(),
+    routineId:   null,
+    name:        w.name || t('session.free_name'),
+    startTime:   w.startTime,
+    endTime:     w.startTime + w.durationSec * 1000,
+    duration:    w.durationSec,
+    exercises:   w.exercises.map((we) => {
       const exerciseId = resolveId(we.name);
-      const sets = we.sets.map((s) => ({ ...s }));
-
-      // bestSet : meilleure série (e1RM) parmi weight > 0 et reps > 0
-      let bestSet = null;
-      let best1RM = 0;
-      for (const set of sets) {
-        if (set.type === 'timer') continue;
-        if (set.weight > 0 && set.reps > 0) {
-          const e1rm = estimate1RM(set.weight, set.reps);
-          if (e1rm > best1RM) {
-            best1RM = e1rm;
-            bestSet = { weight: set.weight, reps: set.reps, estimated1RM: e1rm };
-          }
-        }
-      }
-
       return {
         exerciseId,
         exerciseName: nameById.get(exerciseId) ?? we.name,
-        sets,
-        note: we.note || '',
-        bestSet,
+        sets:         we.sets.map((s) => ({ ...s })),
+        note:         we.note || '',
+        bestSet:      null,
       };
-    });
+    }),
+    totalVolume: 0,
+    prCount:     0,
+    createdAt:   now,
+  }));
 
-    // totalVolume : Σ weight × reps des sets non-timer
-    let totalVolume = 0;
-    for (const ex of exercises) {
-      for (const set of ex.sets) {
-        if (set.type !== 'timer' && set.weight > 0 && set.reps > 0) {
-          totalVolume += set.weight * set.reps;
-        }
-      }
-    }
-
-    return {
-      id:          uid(),
-      routineId:   null,
-      name:        w.name || t('session.free_name'),
-      startTime:   w.startTime,
-      endTime:     w.startTime + w.durationSec * 1000,
-      duration:    w.durationSec,
-      exercises,
-      totalVolume: Math.round(totalVolume * 10) / 10,
-      prCount:     0, // calculé chronologiquement ci-dessous
-      createdAt:   now,
-    };
-  });
-
-  // ── PRs chronologiques : max courant d'e1RM par exercice sur la timeline
-  //    fusionnée. Les sessions existantes alimentent le max sans être modifiées.
-  const timeline = [
-    ...existingSessions.map((session) => ({ session, imported: false })),
-    ...sessions.map((session) => ({ session, imported: true })),
-  ].sort((a, b) =>
-    (a.session.startTime - b.session.startTime) || (a.imported - b.imported)
+  // ── Étape 3 : valeurs dérivées sur l'historique fusionné. computeDerived
+  //    ne renvoie que les enregistrements à corriger : les séances importées
+  //    qu'il ne renvoie pas (aucune série chiffrée) s'écrivent telles quelles,
+  //    et les séances existantes qu'il renvoie sont réécrites.
+  const derived = computeDerived(
+    [...existingSessions, ...sessions],
+    [...existingById.values(), ...created]
   );
+  const fixedSessions  = new Map(derived.sessions.map((s) => [s.id, s]));
+  const fixedExercises = new Map(derived.exercises.map((ex) => [ex.id, ex]));
+  const importedIds    = new Set(sessions.map((s) => s.id));
+  const createdIds     = new Set(created.map((ex) => ex.id));
 
-  const maxByExercise = new Map(); // exerciseId → meilleur e1RM courant
-  for (const { session, imported } of timeline) {
-    if (!Array.isArray(session.exercises)) continue;
-    let prCount = 0;
+  const sessionsToPut = [
+    ...sessions.map((s) => fixedSessions.get(s.id) ?? s),
+    ...derived.sessions.filter((s) => !importedIds.has(s.id)),
+  ];
+  const exercisesToPut = [
+    ...created.map((ex) => fixedExercises.get(ex.id) ?? ex),
+    ...derived.exercises.filter((ex) => !createdIds.has(ex.id)),
+  ];
 
-    for (const ex of session.exercises) {
-      if (!ex || !Array.isArray(ex.sets)) continue;
-      for (const set of ex.sets) {
-        if (!set || set.type === 'timer' || !set.completed) continue;
-        if (!(set.weight > 0) || !(set.reps > 0)) continue;
-
-        const e1rm = estimate1RM(set.weight, set.reps);
-        if (e1rm <= 0) continue;
-
-        const current = maxByExercise.get(ex.exerciseId) ?? 0;
-        if (imported) {
-          set.isPR = e1rm > current;
-          if (set.isPR) prCount++;
-        }
-        if (e1rm > current) maxByExercise.set(ex.exerciseId, e1rm);
-      }
-    }
-
-    if (imported) session.prCount = prCount;
-  }
-
-  // ── usageCount : +1 par séance importée avec au moins un set non-timer
-  const usageInc = new Map(); // exerciseId → incrément
-  for (const session of sessions) {
-    for (const ex of session.exercises) {
-      if (ex.exerciseId && ex.sets.some((s) => s.type !== 'timer')) {
-        usageInc.set(ex.exerciseId, (usageInc.get(ex.exerciseId) ?? 0) + 1);
-      }
-    }
-  }
-
-  const createdIds = new Set(created.map((ex) => ex.id));
-  for (const ex of created) {
-    ex.usageCount = (ex.usageCount || 0) + (usageInc.get(ex.id) ?? 0);
-  }
-
-  const exercisesToPut = [...created];
-  for (const [id, inc] of usageInc) {
-    if (createdIds.has(id)) continue;
-    const existing = existingById.get(id);
-    if (existing) {
-      exercisesToPut.push({ ...existing, usageCount: (existing.usageCount || 0) + inc });
-    }
-  }
-
-  // ── Étape 3 : écriture atomique (une seule transaction multi-stores)
+  // ── Étape 4 : écriture atomique (une seule transaction multi-stores)
   await dbTransaction(['exercises', 'sessions'], 'readwrite', (tx) => {
     const exStore   = tx.objectStore('exercises');
     const sessStore = tx.objectStore('sessions');
-    for (const ex of exercisesToPut) exStore.put(ex);
-    for (const session of sessions)  sessStore.put(session);
+    for (const ex of exercisesToPut)     exStore.put(ex);
+    for (const session of sessionsToPut) sessStore.put(session);
   });
 
   return {
