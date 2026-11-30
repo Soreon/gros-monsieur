@@ -10,6 +10,11 @@ export default {
   'nav.exercises':     'Exercises',
   'nav.measure':       'Measure',
 
+  /* ── App update (banner, js/sw-update.js) ── */
+  'update.available':  'New version available',
+  'update.reload':     'Reload',
+  'update.later':      'Later',
+
   /* ── Common actions ── */
   'action.save':       'Save',
   'action.cancel':     'Cancel',

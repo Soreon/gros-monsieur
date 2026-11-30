@@ -211,14 +211,13 @@ async function init() {
     setTimeout(_showInstallBanner, 3000);
   }
 
-  // 7. Service Worker — inutile dans la coquille Capacitor : les fichiers
-  // sont déjà locaux à l'APK, et un SW cache-first y compliquerait les MAJ.
-  if ('serviceWorker' in navigator && !window.Capacitor) {
-    navigator.serviceWorker
-      .register('./sw.js')
-      .then(reg => console.log('[SW] Enregistré :', reg.scope))
-      .catch(err => console.warn('[SW] Échec :', err));
-  }
+  // 7. Service Worker — enregistrement, détection des mises à jour et bandeau
+  // « Nouvelle version disponible » : tout est dans sw-update.js (sans effet
+  // dans la coquille Capacitor, où les fichiers sont déjà locaux à l'APK).
+  // Import à la demande : rien ne presse, et le démarrage n'en dépend pas.
+  import('./sw-update.js')
+    .then(m => m.initServiceWorker())
+    .catch(err => console.warn('[SW] Module de mise à jour indisponible :', err));
 }
 
 // ── PWA Install prompt ────────────────────────────────────────
