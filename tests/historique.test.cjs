@@ -306,7 +306,8 @@ module.exports = [
         s1.exercises[1].sets.map((s) => [s.weight, s.reps, s.completed]),
         [[60, 5, true], [60, 3, true]]
       );
-      assert.strictEqual(s1.totalVolume, 110 * 5 + 100 * 5 + 60 * 5 + 60 * 3);
+      // L'échauffement 100×5 ne compte pas dans le volume (règle Strong)
+      assert.strictEqual(s1.totalVolume, 110 * 5 + 60 * 5 + 60 * 3);
       assert.strictEqual(s1.prCount, 2, 'records : bench 110 kg et squat 60 kg');
 
       const s2 = await getSession(h, 's2');
@@ -317,7 +318,7 @@ module.exports = [
 
       // Le détail affiche la séance corrigée
       const volume = await page.locator('.hist-detail__stat-value').nth(1).innerText();
-      assert.strictEqual(volume.replace(/\s/g, ' '), '1 530 kg');
+      assert.strictEqual(volume.replace(/\s/g, ' '), '1 030 kg');
       assert.match(await page.locator('.hist-detail__date').innerText(), /dimanche 4 janvier 2026 · 07:30/);
       assert.match(await page.locator('.hist-exercise__note').innerText(), /note corrigée/);
 

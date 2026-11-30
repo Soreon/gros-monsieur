@@ -257,7 +257,7 @@ module.exports = [
       };
       const cancelSession = async () => {
         await page.click('#session-overlay [data-action="cancel-session"]');
-        await page.click('[data-action="confirm-cancel"]');
+        await page.click('#modal-overlay [data-dialog="confirm"]');
         await page.waitForFunction((k) => localStorage.getItem(k) === null, DRAFT_KEY);
       };
 

@@ -316,9 +316,9 @@ module.exports = [
       assert.match(await page.locator('.ex-session[data-session-id="s2"] .ex-session__name').innerText(), /Push B/);
       assert.match(await page.locator('.ex-session[data-session-id="s2"] .ex-session__note').innerText(), /Prise serrée/);
 
-      // Records marqués : 85×8 (J-10), 40×10 et 80×8 (J-20)
+      // Records marqués : 85×8 (J-10) et 80×8 (J-20) — l'échauffement 40×10 ne compte plus (règle Strong)
       const prs = await page.locator('.ex-set--pr .ex-set__value').allInnerTexts();
-      assert.deepStrictEqual(prs, ['85 kg × 8', '40 kg × 10', '80 kg × 8']);
+      assert.deepStrictEqual(prs, ['85 kg × 8', '80 kg × 8']);
       assert.match(await page.locator('.ex-set--pr .ex-set__pr').first().innerText(), /Record/);
 
       // Type de série et série non validée
