@@ -51,11 +51,22 @@ function _niceNum(x, round) {
 function _niceTicks(min, max) {
   const range = max - min;
   if (!(range > 0)) return [min];
-  const step  = _niceNum(_niceNum(range, false) / 2, true);
-  const start = Math.ceil(min / step) * step;
-  const ticks = [];
-  for (let v = start; v <= max + step * 1e-6; v += step) {
-    ticks.push(Math.round(v * 1000) / 1000);
+  const ticksFor = (step) => {
+    const start = Math.ceil(min / step) * step;
+    const out = [];
+    for (let v = start; v <= max + step * 1e-6; v += step) {
+      out.push(Math.round(v * 1000) / 1000);
+    }
+    return out;
+  };
+
+  let ticks = ticksFor(_niceNum(_niceNum(range, false) / 2, true));
+  if (ticks.length < 2) {
+    // Plage étroite mal placée (ex. 100,9 → 108,1 : seul 105 est un multiple
+    // de 5) : un pas plus fin garde des graduations rondes (102, 104, 106…)
+    // au lieu d'afficher les bornes brutes.
+    ticks = ticksFor(_niceNum(range / 4, true));
+    if (ticks.length > 4) ticks = ticks.filter((_, i) => i % 2 === 0);
   }
   // Fallback si l'arrondi n'a produit qu'un tick (ou aucun)
   if (ticks.length < 2) {
@@ -103,6 +114,9 @@ function _px(v) {
  * @param {number} [options.height]      - Hauteur logique (borné à 120-160)
  * @param {(v: number) => string} [options.formatValue] - Formateur du label
  *   de valeur (dernier point). Le résultat est échappé avant injection.
+ * @param {(v: number) => string} [options.formatTick] - Formateur des
+ *   graduations de l'axe Y (ex. nombre écrit dans la langue active).
+ *   Défaut : nombre brut. Le résultat est échappé avant injection.
  * @returns {string} Markup SVG, ou '' si aucun point exploitable
  */
 export function lineChart(points, options = {}) {
@@ -110,6 +124,7 @@ export function lineChart(points, options = {}) {
     ariaLabel   = '',
     height      = 140,
     formatValue = _fmtNum,
+    formatTick  = _fmtNum,
   } = options;
 
   // Sécurité : ne garder que des points numériques finis, triés par x
@@ -160,7 +175,7 @@ export function lineChart(points, options = {}) {
     );
     parts.push(
       `<text x="${PAD_LEFT - 6}" y="${y}" dy="3" text-anchor="end" ` +
-      `font-size="10" fill="var(--text-secondary)">${escapeHtml(_fmtNum(tick))}</text>`
+      `font-size="10" fill="var(--text-secondary)">${escapeHtml(formatTick(tick))}</text>`
     );
   }
 
@@ -194,8 +209,12 @@ export function lineChart(points, options = {}) {
   const lastX  = _px(sx(last.x));
   const lastY  = _px(sy(last.y));
   const anchor = lastX > VB_WIDTH * 0.72 ? 'end' : 'middle';
-  // Au-dessus du point, ou en dessous s'il touche le bord haut
-  const labelY = lastY - 8 < 10 ? lastY + 16 : lastY - 8;
+  // Au-dessus du point ; en dessous s'il touche le bord haut, ou si la courbe
+  // arrive d'en haut (le trait barrerait le texte) et qu'il reste la place
+  // au-dessus des dates.
+  const prevY = pts.length >= 2 ? sy(pts[pts.length - 2].y) : lastY;
+  const roomBelow = lastY + 16 <= PAD_TOP + plotH - 2;
+  const labelY = lastY - 8 < 10 || (prevY < lastY - 4 && roomBelow) ? lastY + 16 : lastY - 8;
   parts.push(
     `<text x="${lastX}" y="${_px(labelY)}" text-anchor="${anchor}" ` +
     `font-size="10" font-weight="600" fill="var(--text)">` +
