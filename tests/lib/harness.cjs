@@ -27,11 +27,57 @@ const MIME = {
   '.woff2': 'font/woff2',
 };
 
+/**
+ * État du serveur pilotable par un test (via h.serve / h.setServerDown /
+ * h.hits), remis à zéro à la fermeture du contexte. Les tests s'exécutent l'un
+ * après l'autre sur un seul serveur : un état de module suffit.
+ *
+ * Sert aux tests du service worker : page.route n'intercepte pas les requêtes
+ * de mise à jour d'un service worker, il faut donc que le serveur lui-même
+ * « publie » une autre version d'un fichier.
+ */
+const serverState = {
+  /** '/chemin' → { body: Buffer, headers: object } servi à la place du fichier du dépôt. */
+  overrides: new Map(),
+  /** '/chemin' → nombre de requêtes reçues. */
+  hits: new Map(),
+  /** true : le serveur coupe toute connexion (panne réseau vue du navigateur). */
+  down: false,
+};
+
+function resetServerState() {
+  serverState.overrides.clear();
+  serverState.hits.clear();
+  serverState.down = false;
+}
+
+/** Normalise 'js/app.js', './js/app.js' ou '/js/app.js' en '/js/app.js'. */
+function serverPath(rel) {
+  return '/' + String(rel).replace(/^\.?\//, '');
+}
+
 /** Démarre le serveur statique sur un port libre. @returns {Promise<{url:string, close:Function}>} */
 function startServer() {
   const server = http.createServer((req, res) => {
+    if (serverState.down) {
+      req.socket.destroy();
+      return;
+    }
     let rel = decodeURIComponent(req.url.split('?')[0]);
     if (rel === '/') rel = '/index.html';
+    serverState.hits.set(rel, (serverState.hits.get(rel) || 0) + 1);
+
+    const override = serverState.overrides.get(rel);
+    if (override) {
+      res.writeHead(200, {
+        'Content-Type': MIME[path.extname(rel)] || 'application/octet-stream',
+        'Cache-Control': 'no-store',
+        ...override.headers,
+      });
+      res.end(override.body);
+      return;
+    }
+
     const file = path.join(ROOT, rel);
     if (!file.startsWith(ROOT) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       res.writeHead(404);
@@ -68,9 +114,12 @@ function launchBrowser() {
  * @param {string} baseUrl
  * @param {object} [opts]
  * @param {boolean} [opts.serviceWorker=false] - laisser le SW s'enregistrer
+ *   (voir aussi h.serve, h.hits et h.setServerDown pour simuler une publication
+ *   ou une panne réseau)
  * @param {string}  [opts.locale='fr-FR']
  */
 async function openApp(browser, baseUrl, opts = {}) {
+  resetServerState();
   const context = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
@@ -129,7 +178,31 @@ async function openApp(browser, baseUrl, opts = {}) {
       return file;
     },
 
-    close: () => context.close(),
+    /**
+     * Fait servir `content` à la place d'un fichier du dépôt, jusqu'à la fin
+     * du test (`null` : retour au fichier réel). `opts.headers` remplace des
+     * en-têtes de réponse (ex. { 'Cache-Control': 'max-age=600' }).
+     * @param {string} rel - chemin relatif à la racine, ex. 'sw.js'
+     * @param {string|Buffer|null} content
+     * @param {{headers?: object}} [opts]
+     */
+    serve(rel, content, opts = {}) {
+      if (content === null) serverState.overrides.delete(serverPath(rel));
+      else serverState.overrides.set(serverPath(rel), { body: Buffer.from(content), headers: opts.headers || {} });
+    },
+
+    /** Nombre de requêtes reçues par le serveur pour ce fichier depuis le début du test. */
+    hits: (rel) => serverState.hits.get(serverPath(rel)) || 0,
+
+    /** Coupe (true) ou rétablit (false) le serveur : toute requête échoue comme hors ligne. */
+    setServerDown(down) {
+      serverState.down = !!down;
+    },
+
+    close: async () => {
+      resetServerState();
+      await context.close();
+    },
   };
   return h;
 }
