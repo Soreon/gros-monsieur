@@ -1,7 +1,30 @@
 /* ============================================================
    EXERCICES — Gros Monsieur
-   Page liste, recherche, formulaire, picker
+   Liste, recherche, formulaire, listes de choix, fiche d'un exercice
+
+   Les classes .exercises-list, .exercises-group* et .exercise-item* sont
+   aussi utilisées par le sélecteur d'exercice (js/components/exercise-picker.js)
+   et par d'autres pages : ce qui est propre à l'onglet Exercices porte le
+   préfixe .ex-.
    ============================================================ */
+
+/* ── En-tête de la liste ── */
+.ex-header {
+  position: relative; /* la barre de recherche le recouvre */
+}
+
+/* Quatre boutons de 44 px à côté du titre : pas d'espace entre eux */
+.ex-actions {
+  gap: 0;
+  margin-right: calc(-1 * var(--space-2));
+}
+
+/* Bouton à icône seule : cible tactile de 44 × 44 px */
+.ex-icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+  flex-shrink: 0;
+}
 
 /* ── Barre de recherche ── */
 .search-bar {
@@ -10,78 +33,83 @@
   gap: var(--space-2);
   position: absolute;
   inset: 0;
-  padding: 0 var(--space-4);
   background: var(--bg);
   opacity: 0;
   pointer-events: none;
+  /* Fermée, elle sort aussi de l'ordre de tabulation */
+  visibility: hidden;
   transform: translateY(-6px);
   transition:
     opacity var(--duration-fast) var(--ease),
-    transform var(--duration-fast) var(--ease);
+    transform var(--duration-fast) var(--ease),
+    visibility 0s linear var(--duration-fast);
   z-index: 1;
 }
 
 .search-bar--open {
   opacity: 1;
   pointer-events: auto;
+  visibility: visible;
   transform: translateY(0);
-}
-
-.search-bar__icon {
-  color: var(--text-secondary);
-  font-size: var(--text-md);
-  flex-shrink: 0;
+  transition-delay: 0s;
 }
 
 .search-bar__input {
   flex: 1;
-  background: transparent;
-  border: none;
-  outline: none;
-  font-family: var(--font);
-  font-size: var(--text-md);
-  color: var(--text);
   min-width: 0;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  font-family: var(--font);
+  font-size: var(--text-base); /* ≥16px : évite le zoom auto de Safari iOS au focus */
+  color: var(--text);
+}
+
+.search-bar__input:focus {
+  border-color: var(--accent);
+  outline: none;
 }
 
 .search-bar__input::placeholder {
   color: var(--text-disabled);
 }
 
-.search-bar__close {
-  flex-shrink: 0;
-  font-size: var(--text-sm);
+/* Un seul « × » : celui qui ferme la recherche (pas la croix native du champ) */
+.search-bar__input::-webkit-search-cancel-button {
+  display: none;
 }
 
-/* ── En-tête relative pour positionner la search-bar ── */
-.page-header--searchable {
-  position: relative;
+/* ── Rappel des filtres actifs (sous l'en-tête) ── */
+.ex-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: calc(-1 * var(--space-2)) 0 var(--space-3);
 }
 
-/* ── Badge filtre actif ── */
-.filter-badge {
+.ex-chip {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-3);
+  gap: var(--space-2);
+  min-height: 44px;
+  padding: 0 var(--space-4);
   border-radius: var(--radius-full);
   background: var(--accent-dim);
   color: var(--accent);
   font-size: var(--text-sm);
-  font-weight: var(--fw-medium);
-  cursor: pointer;
+  font-weight: var(--fw-semi);
   transition: background var(--duration-fast) var(--ease);
-  -webkit-tap-highlight-color: transparent;
 }
 
-.filter-badge:active {
+.ex-chip:active {
   background: var(--accent);
   color: var(--on-accent);
 }
 
-.filter-badge i {
+.ex-chip i {
   font-size: var(--text-xs);
-  opacity: 0.8;
 }
 
 /* ── Liste d'exercices groupée ── */
@@ -191,61 +219,116 @@
   opacity: 0.5;
 }
 
-/* ── Formulaire "Nouvel exercice" (contenu modal) ── */
-.exercise-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
+/* ── Ligne de la liste de l'onglet : un <button> qui ouvre la fiche ── */
+.ex-row {
+  width: 100%;
+  text-align: left;
+  padding-left: var(--space-2);
+  padding-right: var(--space-2);
+  transition: background var(--duration-fast) var(--ease);
+  /* appui long : ni sélection de texte ni menu du système */
+  -webkit-touch-callout: none;
 }
 
+.ex-row:hover,
+.ex-row:active {
+  background: var(--bg-elevated);
+}
+
+.ex-row:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Le contenu d'un bouton est fait de <span> : on leur rend leur boîte */
+.ex-row .exercise-item__body,
+.ex-row .exercise-item__name,
+.ex-row .exercise-item__meta {
+  display: block;
+}
+
+.ex-row .exercise-item__count {
+  color: var(--accent);
+}
+
+.ex-row__arrow {
+  color: var(--text-disabled);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+/* Exercice tout juste créé ou modifié */
+.ex-row--highlight {
+  animation: ex-row-highlight 1600ms var(--ease);
+}
+
+@keyframes ex-row-highlight {
+  0%, 60% { background: var(--accent-dim); }
+  100%    { background: transparent; }
+}
+
+/* ── Formulaire d'exercice (création et modification, en modale) ── */
 .exercise-form__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: var(--space-6);
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
 }
 
-.exercise-form__header h2 {
+.exercise-form__title {
+  flex: 1;
+  min-width: 0;
   font-size: var(--text-lg);
   font-weight: var(--fw-semi);
   color: var(--text);
+  text-align: center;
+  overflow-wrap: anywhere;
 }
 
-/* Bouton de confirmation (coche) dans le header du formulaire */
-.btn--confirm {
-  color: var(--accent);
+.exercise-form__btn {
+  min-height: 44px;
+  flex-shrink: 0;
 }
 
-.btn--confirm:hover {
-  background: var(--accent-dim);
-  color: var(--accent);
+.exercise-form__btn--save {
+  font-weight: var(--fw-bold);
 }
 
 .exercise-form__body {
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
+  padding-bottom: var(--space-2);
+}
+
+.exercise-form .input {
+  min-height: 48px;
+}
+
+.exercise-form .input[aria-invalid="true"] {
+  border-color: var(--danger);
 }
 
 /* Message d'erreur sous le champ nom (ex. doublon de nom) */
 .exercise-form__error {
-  margin-top: var(--space-2);
   font-size: var(--text-sm);
   color: var(--danger);
 }
 
-/* ── Select button (ouvre un picker modal) ── */
+/* ── Bouton « valeur + chevron » qui ouvre une liste de choix ── */
 .select-btn {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-3);
   width: 100%;
+  min-height: 48px;
   background: var(--bg-input);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-md);
   padding: var(--space-3) var(--space-4);
   font-family: var(--font);
-  font-size: var(--text-md);
+  font-size: var(--text-base);
   color: var(--text);
   cursor: pointer;
   text-align: left;
@@ -254,9 +337,8 @@
 }
 
 .select-btn:hover,
-.select-btn:focus {
+.select-btn:focus-visible {
   border-color: var(--accent);
-  outline: none;
 }
 
 .select-btn:active {
@@ -267,15 +349,9 @@
   color: var(--text-secondary);
   font-size: var(--text-sm);
   flex-shrink: 0;
-  transition: transform var(--duration-fast) var(--ease);
 }
 
-/* Flèche pivotée quand le picker est ouvert */
-.select-btn[aria-expanded="true"] i {
-  transform: rotate(180deg);
-}
-
-/* ── Picker modal ── */
+/* ── Liste de choix en modale (filtre, tri, catégorie, partie du corps) ── */
 .picker-modal {
   display: flex;
   flex-direction: column;
@@ -286,19 +362,24 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  margin-bottom: var(--space-5);
   /* scroll si beaucoup d'options */
   overflow-y: auto;
-  max-height: 50dvh;
+  max-height: 60dvh;
+  /* place pour l'anneau de focus des boutons, rogné sinon par le défilement */
+  padding: 2px;
+  margin-bottom: var(--space-2);
 }
 
-/* ── Option picker (label radio custom) ── */
 .picker-option {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  width: 100%;
+  min-height: 48px;
+  flex-shrink: 0;
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-md);
+  text-align: left;
   cursor: pointer;
   transition: background var(--duration-fast) var(--ease);
   -webkit-tap-highlight-color: transparent;
@@ -313,13 +394,8 @@
   background: var(--accent-dim);
 }
 
-/* Masquer l'input natif */
-.picker-option input[type="radio"] {
-  position: absolute;
-  opacity: 0;
-  width: 0;
-  height: 0;
-  pointer-events: none;
+.picker-option:focus-visible {
+  outline-offset: -2px;
 }
 
 .picker-option__label {
@@ -333,7 +409,6 @@
   font-size: var(--text-md);
   color: var(--accent);
   opacity: 0;
-  transition: opacity var(--duration-fast) var(--ease);
   flex-shrink: 0;
 }
 
@@ -351,14 +426,325 @@
   opacity: 1;
 }
 
-/* ── Desktop ── */
-@media (min-width: 680px) {
-  .exercises-group__letter {
-    /* décalage correct avec le padding étendu de .page */
-    padding-left: 0;
-  }
+/* ============================================================
+   FICHE D'UN EXERCICE (#exercices/<id>)
+   ============================================================ */
 
-  .exercise-item {
-    border-radius: var(--radius-lg);
-  }
+.ex-fiche__bar {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  margin: 0 0 var(--space-2) calc(-1 * var(--space-2));
+}
+
+.ex-fiche__back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-full);
+  color: var(--text);
+  font-size: var(--text-lg);
+  transition: background var(--duration-fast) var(--ease);
+}
+
+.ex-fiche__back:hover,
+.ex-fiche__back:active {
+  background: var(--bg-elevated);
+}
+
+/* ── Identité ── */
+.ex-fiche__head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.ex-fiche__icon {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-lg);
+  font-size: var(--text-xl);
+}
+
+.ex-fiche__identity {
+  flex: 1;
+  min-width: 0;
+}
+
+.ex-fiche__name {
+  font-size: var(--text-2xl);
+  font-weight: var(--fw-bold);
+  line-height: 1.15;
+  letter-spacing: -0.3px;
+  overflow-wrap: anywhere;
+}
+
+.ex-fiche__meta {
+  margin-top: var(--space-1);
+  font-size: var(--text-md);
+  color: var(--text-secondary);
+}
+
+.ex-fiche__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.ex-fiche__badges .badge {
+  padding: 4px var(--space-3);
+}
+
+/* ── Actions visibles : modifier, archiver / restaurer, supprimer ── */
+.ex-fiche__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-5);
+}
+
+.ex-fiche__action {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.ex-fiche__action span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ex-fiche__hint {
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.ex-fiche__hint--box {
+  margin-top: 0;
+  padding: var(--space-4);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.ex-fiche__section {
+  margin-top: var(--space-2);
+}
+
+.ex-fiche__section .section-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.ex-fiche__count {
+  font-weight: var(--fw-medium);
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.ex-fiche__empty {
+  margin-top: var(--space-6);
+  padding: var(--space-8) var(--space-5);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.ex-fiche__empty-btn {
+  min-height: 44px;
+  margin-top: var(--space-3);
+}
+
+/* ── Records ── */
+.ex-records {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-2);
+}
+
+.ex-record {
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.ex-record--wide {
+  grid-column: 1 / -1;
+}
+
+.ex-record__label {
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semi);
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.ex-record__value {
+  margin-top: var(--space-1);
+  font-size: var(--text-xl);
+  font-weight: var(--fw-bold);
+  line-height: 1.2;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.ex-record__sub {
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Courbe ── */
+.ex-chart {
+  padding: var(--space-3) var(--space-2) var(--space-2);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+/* ── Historique : une carte par séance ── */
+.ex-history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.ex-session {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.ex-session__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--border);
+}
+
+.ex-session__title {
+  min-width: 0;
+}
+
+.ex-session__date {
+  font-size: var(--text-md);
+  font-weight: var(--fw-semi);
+  color: var(--text);
+}
+
+.ex-session__name {
+  margin-top: 2px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.ex-session__e1rm {
+  flex-shrink: 0;
+  padding-top: 2px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ex-session__note {
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-sm);
+  font-style: italic;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.ex-sets {
+  padding: var(--space-1) var(--space-4);
+}
+
+.ex-set {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 40px;
+  border-bottom: 1px solid var(--border);
+}
+
+.ex-set:last-child {
+  border-bottom: none;
+}
+
+/* Pastille : numéro de la série, ou lettre de son type (W, D, F) */
+.ex-set__type {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.ex-set__type--warmup  { background: var(--warning-dim); color: var(--warning); }
+.ex-set__type--drop    { background: var(--accent-dim);  color: var(--accent); }
+.ex-set__type--failure { background: var(--danger-dim);  color: var(--danger); }
+
+.ex-set__value {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-md);
+  font-weight: var(--fw-medium);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Record : trophée + mot, pas seulement une couleur */
+.ex-set__pr {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex-shrink: 0;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--warning-dim);
+  color: var(--warning);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semi);
+}
+
+.ex-set__skipped {
+  flex-shrink: 0;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.ex-set--incomplete .ex-set__type,
+.ex-set--incomplete .ex-set__value {
+  opacity: 0.5;
+}
+
+.ex-fiche__more {
+  min-height: 48px;
+  margin-top: var(--space-3);
 }
