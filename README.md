@@ -14,46 +14,52 @@ Application PWA de suivi d'entraînement fitness et musculation.
 - **Historique** — séances groupées par mois, vue détail, suppression
 - **Mesures corporelles** — suivi du poids et de 13 mensurations avec historique
 - **Tableau de bord** — widgets personnalisables (entraînements/semaine, progression exercice, calories, mesures)
-- **Paramètres** — thème clair/sombre/automatique, langue (FR/EN), export/import JSON
+- **Paramètres** — thème clair/sombre/automatique, couleur d'accent, langue (FR/EN), export/import JSON, import des séances de l'app Strong (CSV)
 
 ## Stack technique
 
-- Vanilla JS ES6+ (modules, pas de framework)
-- CSS custom properties (thème dynamique)
-- IndexedDB (persistance locale via wrapper interne)
-- Service Worker — cache-first, offline intégral
-- PWA — installable sur Android et iOS
+- JavaScript natif en modules ES (pas de framework, pas de bundler)
+- CSS à variables (thème clair/sombre, couleur d'accent)
+- IndexedDB (persistance locale via `js/db.js`)
+- Service worker — cache d'abord, appli utilisable hors ligne
+- PWA installable (Android, iOS) et APK Android via Capacitor
 
 ## Structure
 
 ```
 ├── index.html
 ├── manifest.json
-├── sw.js
+├── sw.js                 — service worker (liste de pré-cache et version générées)
 ├── css/
-│   ├── variables.css     — design tokens (couleurs, espacements, typo…)
+│   ├── variables.css     — couleurs, espacements, typo…
 │   ├── reset.css
-│   ├── layout.css        — shell, navigation, modaux, toasts
-│   ├── components.css    — boutons, inputs, cartes, badges…
-│   └── pages/            — styles spécifiques à chaque page
-└── js/
-    ├── app.js            — point d'entrée, thème, init
-    ├── router.js         — routeur SPA hash-based
-    ├── i18n.js           — internationalisation (t(key))
-    ├── db.js             — wrapper IndexedDB
-    ├── store.js          — état global (observer pattern)
-    ├── components/
-    │   └── bottom-nav.js
-    ├── data/
-    │   ├── exercises-seed.js
-    │   └── locales/      — fr.js, en.js
-    ├── pages/            — profil, historique, entrainement, session, exercices, mesurer
-    └── utils/            — helpers.js, export.js
+│   ├── layout.css        — coquille, navigation, modales, toasts, bandeau d'installation
+│   ├── sw-update.css     — bandeau « Nouvelle version disponible »
+│   ├── components.css    — boutons, champs, cartes, badges…
+│   └── pages/            — styles propres à chaque page
+├── js/
+│   ├── app.js            — point d'entrée : thème, démarrage, installation PWA
+│   ├── router.js         — routeur par hash, pages chargées à la demande
+│   ├── i18n.js           — traductions (t(clé))
+│   ├── db.js             — accès IndexedDB
+│   ├── store.js          — état global (abonnements)
+│   ├── sw-update.js      — enregistrement du service worker, bandeau de mise à jour
+│   ├── components/       — bottom-nav.js, modal.js (point d'entrée unique des modales)
+│   ├── data/             — exercises-seed.js, locales/fr.js et en.js
+│   ├── pages/            — profil, historique, entrainement, session, exercices, mesurer
+│   └── utils/            — helpers.js, export.js, chart.js (graphiques SVG), strong-import.js
+├── assets/               — icônes, Font Awesome (sous-ensemble chargé + fichiers d'origine)
+├── tools/
+│   ├── build-sw.mjs            — régénère le pré-cache et la version dans sw.js
+│   ├── stage-www.mjs           — prépare www/ pour Capacitor
+│   └── subset-fontawesome.mjs  — régénère le sous-ensemble Font Awesome
+├── tests/                — tests navigateur (run.cjs, lib/harness.cjs, *.test.cjs)
+└── android/              — projet Capacitor (APK : npm run android)
 ```
 
 ## Lancement local
 
-Serveur HTTP requis (modules ES6 bloqués en `file://`) :
+Serveur HTTP requis (les modules ES ne se chargent pas en `file://`) :
 
 ```bash
 npx serve .
@@ -61,11 +67,51 @@ npx serve .
 python -m http.server 8080
 ```
 
+## Tests
+
+```bash
+npm install          # une fois (playwright-core)
+npm test             # tous les tests
+npm test -- seance   # seulement les fichiers dont le nom contient « seance »
+```
+
+Les tests pilotent Edge (celui du poste, aucun navigateur à télécharger) sans interface, au format
+téléphone, sur un serveur local lancé par `tests/run.cjs`. Derrière un proxy, définir
+`NO_PROXY=localhost,127.0.0.1`.
+
+Écrire un test : créer `tests/<domaine>.test.cjs` qui exporte `{ name, run(h) }` ou un tableau de tels
+objets. `h` vient de `tests/lib/harness.cjs` : `h.page` (page Playwright), `h.goto('exercices')`,
+`h.dbCall('dbGetAllSessions')`, `h.shot('nom')` (capture dans `tests/.out/`). Chaque test part d'un
+navigateur vierge (IndexedDB et localStorage vides) et échoue s'il lève une exception ou si la page a
+produit une erreur JS. Le service worker est bloqué, sauf avec `options: { serviceWorker: true }` :
+voir `tests/sw.test.cjs`, qui simule aussi une publication (`h.serve`) et une panne réseau.
+
 ## Déploiement
 
-Le projet se déploie automatiquement sur GitHub Pages via la branche `master`.
+GitHub Pages sert la branche `master` telle quelle : il n'y a pas d'étape de build, tout fichier généré
+doit être committé.
 
-Pour forcer la mise à jour du Service Worker chez les utilisateurs, bumper `CACHE_VERSION` dans `sw.js`.
+Avant de pousser, après toute modification de l'appli (`index.html`, `manifest.json`, `css/`, `js/`, `assets/`) :
+
+```bash
+npm run sw           # régénère dans sw.js la liste de pré-cache et la version du cache
+git add sw.js        # à committer avec le reste
+npm run sw:check     # échoue (code de sortie 1) si sw.js n'est pas à jour
+```
+
+La liste des fichiers pré-cachés vient de l'arborescence et la version d'une empreinte de leur contenu :
+plus de `CACHE_VERSION` à incrémenter à la main, et la version ne change que si un fichier change.
+
+### Mise à jour chez l'utilisateur
+
+Le nouveau service worker s'installe en arrière-plan puis attend : la page ouverte garde l'ancienne
+version, entière. Un bandeau « Nouvelle version disponible — Recharger » apparaît ; l'accord de
+l'utilisateur active la nouvelle version et recharge la page une fois. Sans accord, elle s'active au
+prochain lancement, une fois l'appli complètement fermée. Pendant une séance, rien n'est proposé : le
+bandeau attend la fin de la séance. Détails dans `js/sw-update.js` et `sw.js`.
+
+Dans l'APK Android il n'y a pas de service worker : les fichiers sont embarqués, la mise à jour passe
+par un nouvel APK.
 
 ## Données
 
