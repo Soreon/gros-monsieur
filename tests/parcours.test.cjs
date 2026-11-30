@@ -44,8 +44,12 @@ module.exports = [
       await row.locator('input[data-field="reps"]').fill('8');
       await page.locator('#session-overlay [data-action="toggle-set"]').first().click();
 
-      // Fin de séance → résumé
+      // Fin de séance : « Terminer » demande confirmation (toutes les séries
+      // sont cochées : simple dialogue Terminer / Continuer), puis résumé.
       await page.click('#session-overlay [data-action="finish"]');
+      await page.waitForSelector('#modal-overlay .dialog');
+      assert.strictEqual((await h.dbCall('dbGetAllSessions')).length, 0, 'rien n\'est écrit avant la confirmation');
+      await page.click('#modal-overlay [data-dialog="confirm"]');
       await page.waitForSelector('.session-summary');
       await page.click('[data-action="close-summary"]');
 
@@ -53,6 +57,7 @@ module.exports = [
       assert.strictEqual(sessions.length, 1, 'une séance enregistrée');
       assert.strictEqual(sessions[0].totalVolume, 480, 'volume = 60 × 8');
       assert.strictEqual(sessions[0].prCount, 1, 'première série = record');
+      assert.strictEqual(h.dialogs.length, 0, 'aucun confirm() natif');
       assert.strictEqual(
         await page.evaluate(() => localStorage.getItem('gm-active-session')),
         null,
