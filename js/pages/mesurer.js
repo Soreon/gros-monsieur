@@ -1,34 +1,43 @@
 // =============================================================================
-// js/pages/mesurer.js — Measure page
+// js/pages/mesurer.js — Page Mesurer
 // =============================================================================
+//
+// Deux vues dans le même conteneur :
+//   'tabs'    — grille des types de mesure (Général / Partie du corps), avec
+//               la dernière valeur de chacun ;
+//   'history' — historique d'un type : graphique et liste des mesures.
+//               Sous-vue : elle ouvre une couche de js/back.js, « retour » la
+//               referme.
+//
+// Ajout et modification passent par la même modale (_showEntryModal) ; un tap
+// sur une mesure de l'historique l'ouvre en modification, avec la suppression.
+//
+// Les dates sont des jours du calendrier LOCAL (toDateInputValue /
+// fromDateInputValue) : passer par l'ISO/UTC décale d'un jour juste après
+// minuit.
 
 import { t } from '../i18n.js';
-import { uid, formatDate, formatDateShort, escapeHtml } from '../utils/helpers.js';
+import {
+  uid,
+  formatDateShort,
+  formatNumber,
+  toDateInputValue,
+  fromDateInputValue,
+  escapeHtml,
+} from '../utils/helpers.js';
 import { lineChart } from '../utils/chart.js';
 import {
   dbGetAllMeasurements,
   dbPutMeasurement,
   dbDelete,
 } from '../db.js';
+import { openPageLayer } from '../back.js';
 import { openModal, closeModal } from '../components/modal.js';
+import { confirmDialog } from '../components/dialog.js';
+import { showToast } from '../components/toast.js';
 
 // ---------------------------------------------------------------------------
-// Local helper
-// ---------------------------------------------------------------------------
-
-/**
- * Format a delta value to at most 1 decimal, stripping trailing ".0".
- * e.g. 1.5 → "1.5", 2.0 → "2", 0.3 → "0.3"
- * @param {number} abs - Absolute value of the delta
- * @returns {string}
- */
-function formatDelta(abs) {
-  const str = abs.toFixed(1);
-  return str.endsWith('.0') ? str.slice(0, -2) : str;
-}
-
-// ---------------------------------------------------------------------------
-// Type definitions
+// Types de mesure
 // ---------------------------------------------------------------------------
 
 const GENERAL_TYPES = [
@@ -53,32 +62,43 @@ const BODY_TYPES = [
   { key: 'calf_right',    unit: 'cm', icon: 'fa-solid fa-ruler-horizontal' },
 ];
 
+/** Unité enregistrée → suffixe de la clé de traduction `unit.*`. */
+const UNIT_KEYS = { kg: 'kg', '%': 'pct', kcal: 'kcal', cm: 'cm' };
+
+/** Libellé traduit d'une unité (l'unité brute si elle est inconnue). */
+function unitLabel(unit) {
+  return UNIT_KEYS[unit] ? t('unit.' + UNIT_KEYS[unit]) : String(unit ?? '');
+}
+
+/**
+ * Écart entre deux valeurs, arrondi au centième : 82,3 − 82 donne
+ * 0,29999999999999716 en virgule flottante.
+ */
+function roundedDelta(value, previous) {
+  return Math.round((Number(value) - Number(previous)) * 100) / 100;
+}
+
 // =============================================================================
-// Page class
+// Page
 // =============================================================================
 
 export default class MesurerPage {
   constructor(container) {
     this.container = container;
 
-    // State
-    this._view          = 'tabs';      // 'tabs' | 'history'
-    this._activeTab     = 'general';   // 'general' | 'body_parts'
-    this._selectedType  = null;        // type key when view = 'history'
-    this._measurements  = [];          // all from DB
+    this._view         = 'tabs';      // 'tabs' | 'history'
+    this._activeTab    = 'general';   // 'general' | 'body_parts'
+    this._selectedType = null;        // type affiché dans la vue 'history'
+    this._measurements = [];
+    this._destroyed    = false;
 
-    // Long-press tracking
-    this._pressTimer   = null;
-    this._pressStartX  = 0;
-    this._pressStartY  = 0;
-    this._pressingEl   = null;
-
-    // Document-level handlers (removed in destroy())
-    this._handlers = {};
+    this._historyLayer = null;        // couche « retour » de l'historique
+    this._tabsScroll   = 0;           // défilement de la grille, retrouvé au retour
+    this._saving       = false;
   }
 
   // ---------------------------------------------------------------------------
-  // Public API
+  // API publique (routeur)
   // ---------------------------------------------------------------------------
 
   async render() {
@@ -86,176 +106,133 @@ export default class MesurerPage {
     this._render();
   }
 
+  /**
+   * Fin d'une séance : rien de ce qui est affiché ici n'en dépend. Défini pour
+   * que le routeur ne recrée pas la page (l'historique ouvert serait perdu).
+   */
+  onSessionComplete() {}
+
   destroy() {
-    for (const [event, handler] of Object.entries(this._handlers)) {
-      document.removeEventListener(event, handler);
-    }
-    this._handlers = {};
-    this._clearPressTimer();
+    this._destroyed = true;
   }
 
   // ---------------------------------------------------------------------------
-  // Data loading
+  // Données
   // ---------------------------------------------------------------------------
 
   async _loadMeasurements() {
     this._measurements = await dbGetAllMeasurements();
   }
 
+  /** Mesures d'un type, de la plus récente à la plus ancienne. */
+  _entriesForType(typeKey) {
+    return this._measurements
+      .filter(m => m.type === typeKey)
+      .sort((a, b) => (b.date - a.date) || ((b.createdAt || 0) - (a.createdAt || 0)));
+  }
+
+  _typeDef(typeKey) {
+    return (
+      GENERAL_TYPES.find(def => def.key === typeKey) ||
+      BODY_TYPES.find(def => def.key === typeKey)
+    );
+  }
+
+  /** « 82,5 kg » */
+  _valueLabel(entry, typeDef) {
+    return `${formatNumber(entry.value)} ${unitLabel(typeDef?.unit ?? entry.unit)}`;
+  }
+
+  /** Pastille « +0,5 » / « -1,2 » d'une mesure par rapport à la précédente ('' si égales). */
+  _deltaHtml(entry, previous, className) {
+    if (!previous) return '';
+    const delta = roundedDelta(entry.value, previous.value);
+    if (delta === 0) return '';
+    const up    = delta > 0;
+    const label = t(up ? 'measure.delta_up' : 'measure.delta_down', { v: formatNumber(Math.abs(delta)) });
+    return `<span class="${className} measure-card__delta--${up ? 'up' : 'down'}">${escapeHtml(label)}</span>`;
+  }
+
   // ---------------------------------------------------------------------------
-  // Sub-view router
+  // Aiguillage des vues
   // ---------------------------------------------------------------------------
 
   _render() {
-    if (this._view === 'history' && this._selectedType) {
-      this._renderHistory();
-    } else {
+    if (this._view === 'history' && this._selectedType) this._renderHistory();
+    else {
       this._view = 'tabs';
       this._renderTabs();
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Tabs helpers
-  // ---------------------------------------------------------------------------
-
-  /**
-   * Returns the entries for a given type, sorted date descending.
-   * @param {string} typeKey
-   * @returns {object[]}
-   */
-  _entriesForType(typeKey) {
-    return this._measurements
-      .filter(m => m.type === typeKey)
-      .sort((a, b) => b.date - a.date);
-  }
-
-  /**
-   * Returns the type definition object for a key, searching both lists.
-   * @param {string} typeKey
-   * @returns {object|undefined}
-   */
-  _typeDef(typeKey) {
-    return (
-      GENERAL_TYPES.find(t => t.key === typeKey) ||
-      BODY_TYPES.find(t => t.key === typeKey)
-    );
-  }
-
-  // ---------------------------------------------------------------------------
-  // TABS VIEW
+  // VUE GRILLE
   // ---------------------------------------------------------------------------
 
   _renderTabs() {
     const types = this._activeTab === 'general' ? GENERAL_TYPES : BODY_TYPES;
 
-    const tabsHtml = `
-      <div class="measure-tabs" role="tablist">
-        <button
-          class="measure-tab${this._activeTab === 'general' ? ' measure-tab--active' : ''}"
-          data-tab="general"
-          role="tab"
-          aria-selected="${this._activeTab === 'general'}"
-        >
-          <i class="fa-solid fa-ruler-vertical"></i>
-          ${t('measure.general')}
-        </button>
-        <button
-          class="measure-tab${this._activeTab === 'body_parts' ? ' measure-tab--active' : ''}"
-          data-tab="body_parts"
-          role="tab"
-          aria-selected="${this._activeTab === 'body_parts'}"
-        >
-          <i class="fa-solid fa-ruler-horizontal"></i>
-          ${t('measure.body_parts')}
-        </button>
-      </div>`;
-
-    const cardsHtml = types
-      .map(typeDef => this._metricCardHtml(typeDef))
-      .join('');
+    const tabHtml = (tab, icon, label) => {
+      const active = this._activeTab === tab;
+      return `
+        <button type="button" id="measure-tab-${tab}"
+                class="measure-tab${active ? ' measure-tab--active' : ''}"
+                data-tab="${tab}" role="tab" aria-selected="${active}" aria-controls="measure-panel">
+          <i class="${icon}" aria-hidden="true"></i>
+          ${t(label)}
+        </button>`;
+    };
 
     this.container.innerHTML = `
       <div class="page">
         <div class="page-header">
           <h1 class="page-title">${t('measure.title')}</h1>
         </div>
-        ${tabsHtml}
-        <div class="measure-grid">
-          ${cardsHtml}
+        <div class="measure-tabs" role="tablist">
+          ${tabHtml('general', 'fa-solid fa-ruler-vertical', 'measure.general')}
+          ${tabHtml('body_parts', 'fa-solid fa-ruler-horizontal', 'measure.body_parts')}
+        </div>
+        <div class="measure-grid" id="measure-panel" role="tabpanel"
+             aria-labelledby="measure-tab-${this._activeTab}">
+          ${types.map(typeDef => this._metricCardHtml(typeDef)).join('')}
         </div>
       </div>`;
 
     this._bindTabsEvents();
   }
 
+  /**
+   * Carte d'un type : deux boutons CÔTE À CÔTE dans un cadre (pas l'un dans
+   * l'autre) — la carte elle-même ouvre l'historique, le « + » ajoute une
+   * mesure. Tous deux sont de vrais boutons, donc utilisables au clavier.
+   */
   _metricCardHtml(typeDef) {
-    const entries = this._entriesForType(typeDef.key);
-    const hasData = entries.length > 0;
+    const entries  = this._entriesForType(typeDef.key);
+    const typeName = t('mtype.' + typeDef.key);
 
-    let valueHtml;
-    let deltaHtml = '';
-
-    if (hasData) {
-      const latest = entries[0];
-      valueHtml = `
-        <span class="measure-card__value">
-          ${escapeHtml(String(latest.value))} ${escapeHtml(t('unit.' + this._unitKey(typeDef.unit)))}
-        </span>`;
-
-      if (entries.length >= 2) {
-        const delta = latest.value - entries[1].value;
-        const absStr = formatDelta(Math.abs(delta));
-        if (delta > 0) {
-          const label = t('measure.delta_up').replace('{v}', absStr);
-          deltaHtml = `<span class="measure-card__delta measure-card__delta--up">${escapeHtml(label)}</span>`;
-        } else if (delta < 0) {
-          const label = t('measure.delta_down').replace('{v}', absStr);
-          deltaHtml = `<span class="measure-card__delta measure-card__delta--down">${escapeHtml(label)}</span>`;
-        }
-      }
-    } else {
-      valueHtml = `<span class="measure-card__no-data">${t('measure.no_data')}</span>`;
-    }
+    const valueHtml = entries.length > 0
+      ? `<span class="measure-card__value">${escapeHtml(this._valueLabel(entries[0], typeDef))}</span>
+         ${this._deltaHtml(entries[0], entries[1], 'measure-card__delta')}`
+      : `<span class="measure-card__no-data">${t('measure.no_data')}</span>`;
 
     return `
-      <div class="measure-card" data-type="${escapeHtml(typeDef.key)}" role="button" tabindex="0">
-        <i class="${escapeHtml(typeDef.icon)} measure-card__icon"></i>
-        <span class="measure-card__label">${escapeHtml(t('mtype.' + typeDef.key))}</span>
-        ${valueHtml}
-        ${deltaHtml}
-        <button
-          class="measure-card__add-btn icon-btn"
-          data-add-type="${escapeHtml(typeDef.key)}"
-          aria-label="${escapeHtml(t('measure.add_entry'))}"
-        >
-          <i class="fa-solid fa-plus"></i>
+      <div class="measure-card" data-type="${escapeHtml(typeDef.key)}">
+        <button type="button" class="measure-card__main" data-open-type="${escapeHtml(typeDef.key)}">
+          <i class="${escapeHtml(typeDef.icon)} measure-card__icon" aria-hidden="true"></i>
+          <span class="measure-card__label">${escapeHtml(typeName)}</span>
+          ${valueHtml}
+        </button>
+        <button type="button" class="measure-card__add-btn" data-add-type="${escapeHtml(typeDef.key)}"
+                aria-label="${escapeHtml(t('measure.add_entry_for', { type: typeName }))}">
+          <span class="measure-card__add-icon"><i class="fa-solid fa-plus" aria-hidden="true"></i></span>
         </button>
       </div>`;
   }
-
-  /**
-   * Maps a unit string to the i18n key suffix used by t('unit.*').
-   * @param {string} unit
-   * @returns {string}
-   */
-  _unitKey(unit) {
-    if (unit === 'kg')   return 'kg';
-    if (unit === '%')    return 'pct';
-    if (unit === 'kcal') return 'kcal';
-    if (unit === 'cm')   return 'cm';
-    return unit;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Tabs event binding
-  // ---------------------------------------------------------------------------
 
   _bindTabsEvents() {
     const page = this.container.querySelector('.page');
     if (!page) return;
 
-    // Tab switching
     page.addEventListener('click', e => {
       const tabBtn = e.target.closest('.measure-tab');
       if (tabBtn) {
@@ -263,76 +240,80 @@ export default class MesurerPage {
         if (tab && tab !== this._activeTab) {
           this._activeTab = tab;
           this._renderTabs();
+          // Le rendu a remplacé le bouton : le focus suit l'onglet choisi (clavier)
+          this.container.querySelector('.measure-tab--active')?.focus({ preventScroll: true });
         }
         return;
       }
 
-      // Add button on card
-      const addBtn = e.target.closest('.measure-card__add-btn');
+      const addBtn = e.target.closest('[data-add-type]');
       if (addBtn) {
-        e.stopPropagation();
-        const typeKey = addBtn.dataset.addType;
-        if (typeKey) this._showAddModal(typeKey);
+        this._showEntryModal(addBtn.dataset.addType);
         return;
       }
 
-      // Card tap → navigate to history
-      const card = e.target.closest('.measure-card');
-      if (card) {
-        const typeKey = card.dataset.type;
-        if (typeKey) {
-          this._selectedType = typeKey;
-          this._view = 'history';
-          this._render();
-        }
-      }
+      const card = e.target.closest('[data-open-type]');
+      if (card) this._openHistory(card.dataset.openType);
     });
   }
 
   // ---------------------------------------------------------------------------
-  // HISTORY VIEW
+  // VUE HISTORIQUE D'UN TYPE
   // ---------------------------------------------------------------------------
 
-  _renderHistory() {
+  _openHistory(typeKey) {
+    if (!this._typeDef(typeKey)) return;
+    this._tabsScroll   = this.container.scrollTop;
+    this._selectedType = typeKey;
+    this._view         = 'history';
+    this._renderHistory();
+    this.container.scrollTop = 0;
+    // « Retour » (bouton à l'écran ou bouton matériel) → grille
+    this._historyLayer = openPageLayer(() => this._showTabs());
+  }
+
+  /** Revient à la grille (fermeture de l'historique). */
+  _showTabs() {
     const typeKey = this._selectedType;
-    const typeDef = this._typeDef(typeKey);
-    const entries = this._entriesForType(typeKey); // sorted date desc
+    this._view         = 'tabs';
+    this._selectedType = null;
+    this._historyLayer = null;
+    this._renderTabs();
+    this.container.scrollTop = this._tabsScroll;
+    // Le focus revient sur la carte d'où l'on venait (clavier)
+    this.container.querySelector(`[data-open-type="${typeKey}"]`)?.focus({ preventScroll: true });
+  }
 
-    const typeName = typeDef ? t('mtype.' + typeKey) : escapeHtml(typeKey);
+  _renderHistory() {
+    const typeKey  = this._selectedType;
+    const typeDef  = this._typeDef(typeKey);
+    const entries  = this._entriesForType(typeKey);
+    const typeName = t('mtype.' + typeKey);
 
-    let contentHtml;
-
-    if (entries.length === 0) {
-      contentHtml = `
-        <div class="empty-state">
-          <i class="fa-solid fa-ruler-vertical empty-state__icon"></i>
-          <p class="empty-state__title">${t('state.empty')}</p>
-        </div>`;
-    } else {
-      const rowsHtml = entries
-        .map((entry, idx) => this._historyEntryHtml(entry, entries, idx))
-        .join('');
-      contentHtml = `
-        ${this._historyChartHtml(entries, typeDef)}
-        <div class="measure-history__list">
-          ${rowsHtml}
-        </div>`;
-    }
+    const contentHtml = entries.length === 0
+      ? `<div class="empty-state">
+           <i class="fa-solid fa-ruler-vertical empty-state__icon" aria-hidden="true"></i>
+           <p class="empty-state__title">${t('measure.no_data')}</p>
+           <button type="button" class="btn btn--primary measure-history__empty-add" data-add-type="${escapeHtml(typeKey)}">
+             <i class="fa-solid fa-plus" aria-hidden="true"></i>
+             ${t('measure.add_entry')}
+           </button>
+         </div>`
+      : `${this._historyChartHtml(entries, typeDef)}
+         <div class="measure-history__list">
+           ${entries.map((entry, idx) => this._historyEntryHtml(entry, entries[idx + 1], typeDef)).join('')}
+         </div>`;
 
     this.container.innerHTML = `
       <div class="page">
         <div class="measure-history__header">
-          <button class="icon-btn" id="measure-back-btn" aria-label="${t('action.back')}">
-            <i class="fa-solid fa-chevron-left"></i>
+          <button type="button" class="icon-btn" id="measure-back-btn" aria-label="${escapeHtml(t('action.back'))}">
+            <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
           </button>
-          <span class="page-title">${escapeHtml(typeName)}</span>
-          <button
-            class="icon-btn"
-            id="measure-history-add-btn"
-            data-add-type="${escapeHtml(typeKey)}"
-            aria-label="${t('measure.add_entry')}"
-          >
-            <i class="fa-solid fa-plus"></i>
+          <h1 class="measure-history__title">${escapeHtml(typeName)}</h1>
+          <button type="button" class="icon-btn" id="measure-history-add-btn" data-add-type="${escapeHtml(typeKey)}"
+                  aria-label="${escapeHtml(t('measure.add_entry_for', { type: typeName }))}">
+            <i class="fa-solid fa-plus" aria-hidden="true"></i>
           </button>
         </div>
         <div class="measure-history">
@@ -343,24 +324,18 @@ export default class MesurerPage {
     this._bindHistoryEvents();
   }
 
-  /**
-   * Builds the metric progression chart (value over time) shown above the
-   * history list. Returns '' when fewer than 2 entries exist.
-   * @param {object[]} entries - Entries for the selected type, date desc
-   * @param {object|undefined} typeDef - Type definition (for the unit)
-   * @returns {string} HTML (chart wrapper) or ''
-   */
+  /** Graphique de progression au-dessus de la liste ('' sous deux mesures). */
   _historyChartHtml(entries, typeDef) {
     if (entries.length < 2) return '';
 
     const points = entries
       .map(e => ({ x: e.date, y: Number(e.value) }))
-      .reverse(); // date ascending
+      .reverse(); // ordre chronologique
 
-    const unit = typeDef ? typeDef.unit : (entries[0].unit || '');
+    const unit = unitLabel(typeDef ? typeDef.unit : entries[0].unit);
     const svg  = lineChart(points, {
       ariaLabel:   t('chart.progress_aria'),
-      formatValue: v => `${Math.round(v * 100) / 100}${unit ? ' ' + unit : ''}`,
+      formatValue: v => `${formatNumber(v)}${unit ? ' ' + unit : ''}`,
     });
     if (!svg) return '';
 
@@ -368,252 +343,239 @@ export default class MesurerPage {
   }
 
   /**
-   * Renders one history entry row.
-   * @param {object} entry   - Current entry
-   * @param {object[]} entries - All entries for this type, date desc
-   * @param {number} idx     - Index of current entry in the array
-   * @returns {string}
+   * Ligne d'une mesure : un bouton, le tap ouvre sa modification.
+   * @param {object} entry
+   * @param {object|undefined} previous - mesure précédente (plus ancienne)
+   * @param {object|undefined} typeDef
    */
-  _historyEntryHtml(entry, entries, idx) {
-    const dateStr = formatDateShort(entry.date);
-    const unit    = entry.unit;
-
-    // Delta vs the previous entry in the list (which is older, higher idx)
-    let deltaHtml = '';
-    if (idx < entries.length - 1) {
-      const prevEntry = entries[idx + 1];
-      const delta = entry.value - prevEntry.value;
-      if (delta !== 0) {
-        const absStr = formatDelta(Math.abs(delta));
-        if (delta > 0) {
-          const label = t('measure.delta_up').replace('{v}', absStr);
-          deltaHtml = `<span class="measure-entry__delta measure-card__delta--up">${escapeHtml(label)}</span>`;
-        } else {
-          const label = t('measure.delta_down').replace('{v}', absStr);
-          deltaHtml = `<span class="measure-entry__delta measure-card__delta--down">${escapeHtml(label)}</span>`;
-        }
-      }
-    }
+  _historyEntryHtml(entry, previous, typeDef) {
+    const dateStr  = formatDateShort(entry.date);
+    const valueStr = this._valueLabel(entry, typeDef);
 
     return `
-      <div class="measure-entry" data-entry-id="${escapeHtml(entry.id)}">
+      <button type="button" class="measure-entry" data-entry-id="${escapeHtml(entry.id)}"
+              aria-label="${escapeHtml(t('measure.edit_entry_aria', { date: dateStr, value: valueStr }))}">
         <span class="measure-entry__date">${escapeHtml(dateStr)}</span>
-        <span class="measure-entry__value">${escapeHtml(String(entry.value))} ${escapeHtml(unit)}</span>
-        ${deltaHtml}
-      </div>`;
+        <span class="measure-entry__right">
+          <span class="measure-entry__value">${escapeHtml(valueStr)}</span>
+          ${this._deltaHtml(entry, previous, 'measure-entry__delta')}
+        </span>
+        <i class="fa-solid fa-pen measure-entry__edit" aria-hidden="true"></i>
+      </button>`;
   }
-
-  // ---------------------------------------------------------------------------
-  // History event binding (delegation + long-press)
-  // ---------------------------------------------------------------------------
 
   _bindHistoryEvents() {
-    // Back button
-    const backBtn = this.container.querySelector('#measure-back-btn');
-    if (backBtn) {
-      backBtn.addEventListener('click', () => {
-        this._view = 'tabs';
-        this._selectedType = null;
-        this._render();
-      });
-    }
+    const page = this.container.querySelector('.page');
+    if (!page) return;
 
-    // Add button in header
-    const addBtn = this.container.querySelector('#measure-history-add-btn');
-    if (addBtn) {
-      addBtn.addEventListener('click', () => {
-        const typeKey = addBtn.dataset.addType;
-        if (typeKey) this._showAddModal(typeKey);
-      });
-    }
+    page.addEventListener('click', e => {
+      if (e.target.closest('#measure-back-btn')) {
+        // Un seul chemin de fermeture : celui de la couche (→ _showTabs)
+        this._historyLayer?.close();
+        return;
+      }
 
-    // Long-press on entries for delete
-    const list = this.container.querySelector('.measure-history__list');
-    if (!list) return;
+      const addBtn = e.target.closest('[data-add-type]');
+      if (addBtn) {
+        this._showEntryModal(addBtn.dataset.addType);
+        return;
+      }
 
-    list.addEventListener('pointerdown', e => {
-      const entry = e.target.closest('.measure-entry');
-      if (!entry) return;
-
-      this._pressStartX = e.clientX;
-      this._pressStartY = e.clientY;
-      this._pressingEl  = entry;
-      entry.classList.add('measure-entry--pressing');
-
-      this._pressTimer = setTimeout(() => {
-        this._pressTimer = null;
-        entry.classList.remove('measure-entry--pressing');
-        this._pressingEl = null;
-        const id = entry.dataset.entryId;
-        if (id) this._showDeleteModal(id);
-      }, 500);
-    });
-
-    list.addEventListener('pointermove', e => {
-      if (!this._pressTimer) return;
-      const dx = Math.abs(e.clientX - this._pressStartX);
-      const dy = Math.abs(e.clientY - this._pressStartY);
-      if (dx > 5 || dy > 5) {
-        this._clearPressTimer();
+      const row = e.target.closest('.measure-entry');
+      if (row) {
+        const entry = this._measurements.find(m => m.id === row.dataset.entryId);
+        if (entry) this._showEntryModal(entry.type, entry);
       }
     });
-
-    const cancelPress = () => this._clearPressTimer();
-    list.addEventListener('pointerup',     cancelPress);
-    list.addEventListener('pointercancel', cancelPress);
-  }
-
-  _clearPressTimer() {
-    if (this._pressTimer) {
-      clearTimeout(this._pressTimer);
-      this._pressTimer = null;
-    }
-    if (this._pressingEl) {
-      this._pressingEl.classList.remove('measure-entry--pressing');
-      this._pressingEl = null;
-    }
   }
 
   // ---------------------------------------------------------------------------
-  // ADD ENTRY MODAL
+  // MODALE D'AJOUT / DE MODIFICATION
   // ---------------------------------------------------------------------------
 
-  _showAddModal(typeKey) {
+  /**
+   * @param {string} typeKey
+   * @param {object|null} [entry] - mesure à modifier ; null : nouvelle mesure
+   * @param {{ value: string, date: string }|null} [typed] - saisie à remettre
+   *   dans les champs (retour d'une suppression annulée)
+   */
+  _showEntryModal(typeKey, entry = null, typed = null) {
     const typeDef = this._typeDef(typeKey);
     if (!typeDef) return;
 
-    const typeName  = t('mtype.' + typeKey);
-    const todayStr  = new Date().toISOString().slice(0, 10);
+    const typeName = t('mtype.' + typeKey);
+    const today    = toDateInputValue();
+    const valueStr = typed?.value ?? (entry ? String(entry.value) : '');
+    const dateStr  = typed?.date ?? toDateInputValue(entry ? entry.date : Date.now());
+    const title    = t(entry ? 'measure.edit_entry' : 'measure.add_entry');
+
+    const deleteHtml = entry
+      ? `<button type="button" class="btn btn--danger measure-modal__delete" id="measure-modal-delete">
+           <i class="fa-solid fa-trash" aria-hidden="true"></i>
+           ${t('action.delete')}
+         </button>`
+      : '';
 
     const { el } = openModal(`
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="measure-modal-title">
-        <div class="modal__header">
+      <div class="modal measure-modal" role="dialog" aria-modal="true" aria-labelledby="measure-modal-title">
+        <form id="measure-form" novalidate>
           <h2 class="modal__title" id="measure-modal-title">
-            ${escapeHtml(t('measure.add_entry'))} — ${escapeHtml(typeName)}
+            ${escapeHtml(title)} — ${escapeHtml(typeName)}
           </h2>
-        </div>
-        <div class="modal__body">
-          <div class="form-group">
-            <label class="form-label" for="measure-value-input">
-              ${escapeHtml(typeName)} (${escapeHtml(typeDef.unit)})
+          <div class="measure-modal__field">
+            <label class="measure-modal__label" for="measure-value-input">
+              ${escapeHtml(typeName)} (${escapeHtml(unitLabel(typeDef.unit))})
             </label>
-            <input
-              class="form-input"
-              id="measure-value-input"
-              type="number"
-              inputmode="decimal"
-              min="0"
-              step="0.1"
-              placeholder="0"
-              autocomplete="off"
-            />
+            <input class="form-input" id="measure-value-input" type="number" inputmode="decimal"
+                   min="0" step="any" placeholder="0" autocomplete="off"
+                   value="${escapeHtml(valueStr)}" aria-describedby="measure-modal-error">
           </div>
-          <div class="form-group">
-            <label class="form-label" for="measure-date-input">
-              ${escapeHtml(formatDate(Date.now()))}
-            </label>
-            <input
-              class="form-input"
-              id="measure-date-input"
-              type="date"
-              value="${escapeHtml(todayStr)}"
-            />
+          <div class="measure-modal__field">
+            <label class="measure-modal__label" for="measure-date-input">${t('measure.date')}</label>
+            <input class="form-input" id="measure-date-input" type="date"
+                   value="${escapeHtml(dateStr)}" max="${escapeHtml(today)}" aria-describedby="measure-modal-error">
           </div>
-          <p class="measure-modal__error" id="measure-modal-error" style="display:none;color:var(--color-danger,red);margin-top:0.5rem;"></p>
-        </div>
-        <div class="modal__footer">
-          <button class="btn btn--ghost" id="measure-modal-cancel">
-            ${t('action.cancel')}
-          </button>
-          <button class="btn btn--primary" id="measure-modal-save">
-            ${t('action.save')}
-          </button>
-        </div>
+          <p class="measure-modal__error" id="measure-modal-error" role="alert" hidden></p>
+          <div class="measure-modal__footer">
+            ${deleteHtml}
+            <button type="button" class="btn btn--ghost" id="measure-modal-cancel">
+              ${t('action.cancel')}
+            </button>
+            <button type="submit" class="btn btn--primary" id="measure-modal-save">
+              ${t('action.save')}
+            </button>
+          </div>
+        </form>
       </div>`, {
-      // Backdrop → fermeture (dismissible par défaut)
-      onClick: async (e) => {
+      onClick: (e) => {
         if (e.target.closest('#measure-modal-cancel')) {
           closeModal();
-          return;
+        } else if (entry && e.target.closest('#measure-modal-delete')) {
+          this._confirmDeleteEntry(entry, {
+            value: el.querySelector('#measure-value-input').value,
+            date:  el.querySelector('#measure-date-input').value,
+          });
         }
-        if (!e.target.closest('#measure-modal-save')) return;
-
-        const valueInput = el.querySelector('#measure-value-input');
-        const dateInput  = el.querySelector('#measure-date-input');
-        const errorEl    = el.querySelector('#measure-modal-error');
-        const rawValue   = valueInput ? valueInput.value.trim() : '';
-        const rawDate    = dateInput  ? dateInput.value  : '';
-        const parsed     = parseFloat(rawValue);
-
-        if (!rawValue || isNaN(parsed) || parsed <= 0) {
-          if (errorEl) {
-            errorEl.textContent = t('measure.add_entry');
-            errorEl.style.display = 'block';
-          }
-          if (valueInput) valueInput.focus();
-          return;
-        }
-
-        const dateTs = rawDate
-          ? new Date(rawDate).getTime()
-          : Date.now();
-
-        const obj = {
-          id:        uid(),
-          type:      typeKey,
-          value:     parsed,
-          unit:      typeDef.unit,
-          date:      dateTs,
-          createdAt: Date.now(),
-        };
-
-        await dbPutMeasurement(obj);
-        await this._loadMeasurements();
-        closeModal();
-        this._render();
       },
     });
+    if (!el) return;
 
-    // Focus value input immediately
+    const form       = el.querySelector('#measure-form');
     const valueInput = el.querySelector('#measure-value-input');
-    if (valueInput) setTimeout(() => valueInput.focus(), 50);
+    const dateInput  = el.querySelector('#measure-date-input');
+    const errorEl    = el.querySelector('#measure-modal-error');
+
+    const fail = (message, field) => {
+      errorEl.textContent = message;
+      errorEl.hidden = false;
+      field.setAttribute('aria-invalid', 'true');
+      field.focus();
+    };
+
+    // « Enregistrer » ou Entrée dans un champ
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (this._saving) return;
+
+      valueInput.removeAttribute('aria-invalid');
+      dateInput.removeAttribute('aria-invalid');
+
+      const raw   = valueInput.value.trim();
+      const value = Number(raw);
+      // badInput : texte que le champ numérique n'a pas su lire (sa valeur est alors vide)
+      if (raw === '' || valueInput.validity.badInput || !Number.isFinite(value) || value <= 0) {
+        fail(t('measure.error_value'), valueInput);
+        return;
+      }
+
+      const day = fromDateInputValue(dateInput.value);
+      if (day === null) {
+        fail(t('measure.error_date'), dateInput);
+        return;
+      }
+      if (dateInput.value > toDateInputValue()) {
+        fail(t('measure.error_date_future'), dateInput);
+        return;
+      }
+
+      const record = entry
+        ? {
+            ...entry,
+            value,
+            // Jour inchangé : on garde l'horodatage d'origine
+            date: dateInput.value === toDateInputValue(entry.date) ? entry.date : day,
+          }
+        : {
+            id:        uid(),
+            type:      typeKey,
+            value,
+            unit:      typeDef.unit,
+            date:      day,
+            createdAt: Date.now(),
+          };
+
+      this._saving = true;
+      try {
+        await dbPutMeasurement(record);
+        await this._loadMeasurements();
+      } catch (err) {
+        console.error('[Mesurer] Enregistrement impossible :', err);
+        errorEl.textContent = t('state.error');
+        errorEl.hidden = false;
+        return;
+      } finally {
+        this._saving = false;
+      }
+      closeModal();
+      if (!this._destroyed) this._render();
+    });
+
+    // Saisie directe : le clavier s'ouvre sur la valeur
+    setTimeout(() => {
+      if (!valueInput.isConnected) return;
+      valueInput.focus();
+      if (entry) valueInput.select();
+    }, 50);
   }
 
   // ---------------------------------------------------------------------------
-  // DELETE CONFIRMATION MODAL
+  // SUPPRESSION
   // ---------------------------------------------------------------------------
 
-  _showDeleteModal(entryId) {
-    openModal(`
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="measure-del-title">
-        <div class="modal__header">
-          <h2 class="modal__title" id="measure-del-title">
-            ${t('action.delete')}
-          </h2>
-        </div>
-        <div class="modal__footer">
-          <button class="btn btn--ghost" id="measure-del-cancel">
-            ${t('action.cancel')}
-          </button>
-          <button class="btn btn--danger" id="measure-del-confirm">
-            <i class="fa-solid fa-trash"></i>
-            ${t('action.delete')}
-          </button>
-        </div>
-      </div>`, {
-      // Backdrop → fermeture (dismissible par défaut)
-      onClick: async (e) => {
-        if (e.target.closest('#measure-del-cancel')) {
-          closeModal();
-          return;
-        }
-        if (e.target.closest('#measure-del-confirm')) {
-          await dbDelete('measurements', entryId);
-          closeModal();
-          await this._loadMeasurements();
-          this._render();
-        }
-      },
+  /**
+   * Confirme puis supprime une mesure. Le dialogue remplace la modale de
+   * modification (un seul fond de modale) : si l'on annule, elle est rouverte
+   * avec ce qui y était saisi.
+   */
+  async _confirmDeleteEntry(entry, typed) {
+    const typeDef = this._typeDef(entry.type);
+    const ok = await confirmDialog({
+      title:        t('measure.delete_confirm'),
+      message:      t('measure.delete_confirm_sub', {
+        type:  t('mtype.' + entry.type),
+        value: this._valueLabel(entry, typeDef),
+        date:  formatDateShort(entry.date),
+      }),
+      confirmLabel: t('action.delete'),
+      danger:       true,
     });
+    if (this._destroyed) return;
+
+    if (!ok) {
+      this._showEntryModal(entry.type, entry, typed);
+      return;
+    }
+
+    try {
+      await dbDelete('measurements', entry.id);
+      await this._loadMeasurements();
+    } catch (err) {
+      console.error('[Mesurer] Suppression impossible :', err);
+      showToast(t('state.error'), 'error');
+      return;
+    }
+    if (this._destroyed) return;
+    showToast(t('state.deleted'));
+    this._render();
   }
 }

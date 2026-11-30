@@ -245,6 +245,15 @@ export default {
   'measure.latest':         'Latest value',
   'measure.delta_up':       '+{v}',
   'measure.delta_down':     '-{v}',
+  'measure.date':           'Date',
+  'measure.add_entry_for':  'Add measurement: {type}',
+  'measure.edit_entry':     'Edit measurement',
+  'measure.edit_entry_aria':'Edit the measurement of {date}: {value}',
+  'measure.error_value':    'Enter a value greater than 0.',
+  'measure.error_date':     'Enter a valid date.',
+  'measure.error_date_future': 'The date cannot be in the future.',
+  'measure.delete_confirm': 'Delete this measurement?',
+  'measure.delete_confirm_sub': '{type}: {value}, {date}. This action cannot be undone.',
 
   /* ── Measurement types ── */
   'mtype.weight':       'Weight',

@@ -245,6 +245,15 @@ export default {
   'measure.latest':         'Dernière valeur',
   'measure.delta_up':       '+{v}',
   'measure.delta_down':     '-{v}',
+  'measure.date':           'Date',
+  'measure.add_entry_for':  'Ajouter une mesure : {type}',
+  'measure.edit_entry':     'Modifier la mesure',
+  'measure.edit_entry_aria':'Modifier la mesure du {date} : {value}',
+  'measure.error_value':    'Saisissez une valeur supérieure à 0.',
+  'measure.error_date':     'Saisissez une date valide.',
+  'measure.error_date_future': 'La date ne peut pas être dans le futur.',
+  'measure.delete_confirm': 'Supprimer cette mesure ?',
+  'measure.delete_confirm_sub': '{type} : {value}, le {date}. Cette action est irréversible.',
 
   /* ── Types de mesures ── */
   'mtype.weight':       'Poids',
