@@ -472,6 +472,7 @@ module.exports = [
       await row.locator('input[data-field="reps"]').fill('8');
       await page.locator('#session-overlay [data-action="toggle-set"]').first().click();
       await page.click('#session-overlay [data-action="finish"]');
+      await page.click('#modal-overlay [data-dialog="confirm"]'); // « Terminer la séance ? »
       await page.waitForSelector('.session-summary');
       await page.click('[data-action="close-summary"]');
 

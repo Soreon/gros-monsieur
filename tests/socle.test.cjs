@@ -731,12 +731,19 @@ module.exports = [
       await h.goto('historique');
       assert.strictEqual(await page.locator('.hist-card').count(), 0);
 
-      // Séance libre lancée depuis l'onglet Historique (l'événement de app.js)
+      // Séance lancée depuis l'onglet Historique (l'événement de app.js), avec
+      // une série cochée : une séance sans série cochée n'est plus enregistrée,
+      // et « Terminer » demande confirmation.
       await page.evaluate(() =>
         document.getElementById('app').dispatchEvent(
-          new CustomEvent('start-session', { bubbles: true, detail: {} })));
-      await page.waitForSelector('#session-overlay [data-action="finish"]');
+          new CustomEvent('start-session', { bubbles: true, detail: { routine: {
+            name: 'Séance',
+            exercises: [{ exerciseId: 'ex_bench_press_barbell', sets: [{ type: 'normal', weight: 50, reps: 5 }] }],
+          } } })));
+      await page.waitForSelector('#session-overlay [data-action="toggle-set"]');
+      await page.click('#session-overlay [data-action="toggle-set"]');
       await page.click('#session-overlay [data-action="finish"]');
+      await page.click('#modal-overlay [data-dialog="confirm"]');
       await page.waitForSelector('.session-summary');
       await page.click('[data-action="close-summary"]');
 

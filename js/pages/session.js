@@ -1,25 +1,32 @@
-import { t } from '../i18n.js';
+import { t, tn } from '../i18n.js';
 import {
   uid,
   formatDuration,
-  formatDateShort,
-  estimate1RM,
+  formatNumber,
   escapeHtml,
   colorForId,
-  normalize,
 } from '../utils/helpers.js';
 import {
   dbGetAllExercises,
   dbGetAllSessions,
   dbGetAllRoutines,
-  dbPutRoutine,
-  dbPutSession,
-  dbPutExercise,
   dbGetProfile,
-  dbSaveProfile,
+  dbUpdateProfile,
+  dbTransaction,
 } from '../db.js';
-import { setState, getState } from '../store.js';
+import {
+  deriveSession,
+  computeBestSet,
+  hasCompletedSet,
+  sortChronologically,
+} from '../utils/stats.js';
+import { setState } from '../store.js';
+import { openLayer } from '../back.js';
 import { openModal, closeModal } from '../components/modal.js';
+import { showToast } from '../components/toast.js';
+import { confirmDialog, choiceDialog } from '../components/dialog.js';
+import { openExercisePicker } from '../components/exercise-picker.js';
+import { openSetTypeMenu } from '../components/set-type-menu.js';
 
 // Clé localStorage du brouillon de séance active (persistance anti-crash/refresh)
 const DRAFT_KEY = 'gm-active-session';
@@ -37,21 +44,36 @@ const NATIVE_NOTIF_GLOBAL = 1002;
 const PLATE_SET   = [25, 20, 15, 10, 5, 2.5, 1.25];
 const BAR_OPTIONS = [20, 15, 10, 7.5, 6];
 
+// Fenêtre du minuteur : durées toujours proposées (secondes), en plus du repos
+// par défaut du profil et des durées personnalisées enregistrées
+// (settings.restTimer.customDurations).
+const TIMER_PRESETS       = [60, 120, 180, 240];
+const TIMER_CUSTOM_MAX    = 8;     // nombre de durées personnalisées conservées
+const TIMER_MIN_SECONDS   = 5;
+const TIMER_MAX_SECONDS   = 3600;
+
 export default class SessionOverlay {
   constructor() {
     this._overlay   = document.getElementById('session-overlay');
     this._bar       = document.getElementById('session-bar');
     this._session   = null;        // active session object
-    this._exercises = [];          // all non-archived exercises
+    this._exercises = [];          // tous les exercices, archivés compris (le sélecteur d'ajout écarte les archivés)
     this._elapsed   = 0;          // seconds since session start
     this._minimized = false;
     this._prevSets  = {};          // {exerciseId: [{weight,reps,type}]} (séries complétées non-timer)
-    this._prHistory = {};          // {exerciseId: maxEstimated1RM} (historique + séance en cours)
-    this._basePRHistory = {};      // {exerciseId: maxEstimated1RM} (historique seul, pour rollback PR)
+    // Meilleur 1RM estimé de chaque exercice dans l'HISTORIQUE (séance en
+    // cours exclue) : point de départ de la règle des records de stats.js.
+    this._bestBefore = new Map();
     this._timerInterval = null;
-    this._handlers  = {};
-    this._settings  = {};          // profile.settings, chargé au start/resume
+    this._settings  = {};          // profile.settings, relu à chaque `profile-changed`
+    this._starting  = false;       // start() en cours (chargements asynchrones)
     this._finishing = false;       // garde de réentrance de _finishSession
+    this._saving    = false;       // écriture de fin de séance en cours
+    // Couches « retour » (js/back.js) : écran agrandi, fenêtre du minuteur,
+    // mode réordonnancement.
+    this._layer        = null;
+    this._timerLayer   = null;
+    this._reorderLayer = null;
     this._hideTimeout  = null;     // setTimeout de _hide() (annulé par _show())
     this._draftTimeout = null;     // debounce de sauvegarde du brouillon
     this._wakeLock     = null;     // Screen Wake Lock sentinel
@@ -106,7 +128,13 @@ export default class SessionOverlay {
     this._overlay.addEventListener('touchmove',   e => this._onTouchMove(e),   { passive: false });
     this._overlay.addEventListener('touchend',    e => this._onTouchEnd(e));
     this._overlay.addEventListener('touchcancel', e => this._onTouchCancel(e));
+    this._overlay.addEventListener('keydown',     e => this._onOverlayKeydown(e));
     this._bar.addEventListener('click', () => this._session && this._expand());
+
+    // Réglages modifiés pendant la séance (page Réglages, calculateur de
+    // disques, durées du minuteur) : dbUpdateProfile émet `profile-changed`.
+    this._onProfileChanged = (e) => this._applyProfileChange(e.detail?.profile);
+    document.addEventListener('profile-changed', this._onProfileChanged);
 
     // Resynchronise les timers (basés timestamp) au retour au premier plan et
     // ré-acquiert le wake lock (libéré par le navigateur en arrière-plan).
@@ -134,9 +162,24 @@ export default class SessionOverlay {
    *   - null   : séance libre
    */
   async start(routineOrId) {
-    // Prevent double-start
-    if (this._session) return;
+    // Une seule séance à la fois : on le dit, et on ramène à l'écran la
+    // séance en cours (sans cela, « Commencer » semblait ne rien faire).
+    if (this._session) {
+      showToast(t('session.already_running'), 'warning');
+      if (this._minimized) this._expand();
+      return;
+    }
+    // Deux demandes coup sur coup (double appui) : la première suffit.
+    if (this._starting) return;
+    this._starting = true;
+    try {
+      await this._start(routineOrId);
+    } finally {
+      this._starting = false;
+    }
+  }
 
+  async _start(routineOrId) {
     // Load data in parallel
     const [exercises, sessions, routines, profile] = await Promise.all([
       dbGetAllExercises(),
@@ -145,7 +188,9 @@ export default class SessionOverlay {
       dbGetProfile(),
     ]);
 
-    this._exercises = exercises.filter(ex => !ex.isArchived);
+    // Tous les exercices, archivés compris : un exercice archivé présent dans
+    // la routine reste affiché et utilisable. Seul le sélecteur d'ajout les écarte.
+    this._exercises = exercises;
 
     // Routine éphémère (objet) ou routine persistée (id) ?
     const isEphemeral = routineOrId !== null && typeof routineOrId === 'object';
@@ -161,7 +206,7 @@ export default class SessionOverlay {
       ? (Array.isArray(routine.exercises) ? routine.exercises : [])
       : [];
     if ((routineId || isEphemeral) && (!routine || routineExercises.length === 0)) {
-      this._showToast(t('session.routine_empty'), 'error');
+      showToast(t('session.routine_empty'), 'error');
       return;
     }
 
@@ -173,17 +218,27 @@ export default class SessionOverlay {
       startTime: Date.now(),
       exercises: routineExercises.map(ex => ({
         exerciseId: ex.exerciseId,
-        sets: (ex.sets || []).map(s => ({
-          type:      s.type   || 'normal',
-          weight:    s.weight || 0,
-          reps:      s.reps   || 0,
-          completed: false,
-          isPR:      false,
-        })),
+        // Nom recopié : il reste affichable si l'exercice est supprimé de la
+        // liste pendant la séance (ou l'était déjà et que la routine le connaît).
+        exerciseName: this._getExercise(ex.exerciseId)?.name ?? ex.exerciseName ?? null,
+        sets: (ex.sets || []).map(s => {
+          // Ligne de minuteur d'une routine : sa durée doit suivre.
+          if (s.type === 'timer') {
+            return { type: 'timer', duration: s.duration, completed: false, weight: 0, reps: 0, isPR: false };
+          }
+          return {
+            type:      s.type   || 'normal',
+            weight:    s.weight || 0,
+            reps:      s.reps   || 0,
+            completed: false,
+            isPR:      false,
+          };
+        }),
         note: ex.note || '',
       })),
     };
     this._finishing = false;
+    this._minimized = false;
 
     // Precompute PR history
     this._computePRHistory(sessions);
@@ -238,15 +293,24 @@ export default class SessionOverlay {
       dbGetProfile(),
     ]);
 
-    this._exercises = exercises.filter(ex => !ex.isArchived);
+    // Brouillon d'une séance DÉJÀ enregistrée (appli fermée entre l'écriture
+    // en base et l'effacement du brouillon) : le reprendre créerait un doublon
+    // à la prochaine fin de séance.
+    if (sessions.some(s => s.id === draft.id)) {
+      this._clearDraft();
+      return false;
+    }
+
+    this._exercises = exercises;
     this._session   = draft;
     this._finishing = false;
+    // Reprise en mode réduit : rien de ce qui est redessiné ci-dessous n'est
+    // encore visible (pas de couche « retour » pour la fenêtre du minuteur).
+    this._minimized = true;
 
     this._computePRHistory(sessions);
-    // Réintègre les PR déjà validés dans le brouillon
-    for (const ex of this._session.exercises) {
-      this._recomputeExercisePR(ex.exerciseId);
-    }
+    // Marques de record du brouillon remises d'aplomb par rapport à l'historique
+    this._refreshRecords();
 
     this._applyProfileSettings(profile);
     const prevMode = profile?.settings?.previousSets || 'same_routine';
@@ -268,7 +332,7 @@ export default class SessionOverlay {
       this._showTimerModal();
     }
     this._minimize();
-    this._showToast(t('session.resumed'), 'success');
+    showToast(t('session.resumed'), 'success');
     return true;
   }
 
@@ -276,7 +340,41 @@ export default class SessionOverlay {
   _applyProfileSettings(profile) {
     this._settings = profile?.settings ?? {};
     // Durée de repos par défaut : settings.restTimer.defaultSeconds (cf. db.js)
-    this._restDuration = profile?.settings?.restTimer?.defaultSeconds ?? 90;
+    const rest = Math.round(Number(this._settings.restTimer?.defaultSeconds));
+    this._restDuration = rest > 0 ? rest : 90;
+  }
+
+  /**
+   * Le profil vient d'être réécrit (dbUpdateProfile) : les réglages lus au
+   * démarrage de la séance sont périmés. On les relit, et on met à jour ce
+   * qui en dépend à l'écran.
+   */
+  _applyProfileChange(profile) {
+    if (!profile) return;
+    const before = this._settings;
+    this._applyProfileSettings(profile);
+    if (!this._session) return;
+
+    // Durées proposées par la fenêtre du minuteur (repos par défaut, « Mes durées »)
+    this._refreshTimerDurations();
+
+    // Colonne « précédent » : dépend du réglage previousSets
+    if ((before.previousSets || 'same_routine') !== (this._settings.previousSets || 'same_routine')) {
+      this._reloadPrevSets();
+    } else if (!!before.lockCompletedSets !== !!this._settings.lockCompletedSets) {
+      // Séries cochées verrouillées ou non : champs à redessiner
+      this._reRenderAllSets();
+    }
+  }
+
+  /** Relit l'historique pour la colonne « précédent », puis redessine les séries. */
+  async _reloadPrevSets() {
+    try {
+      const sessions = await dbGetAllSessions();
+      if (!this._session) return;
+      this._computePrevSets(sessions, this._session.routineId, this._settings.previousSets || 'same_routine');
+      this._reRenderAllSets();
+    } catch { /* la colonne « précédent » garde ses valeurs */ }
   }
 
   // ---------------------------------------------------------------------------
@@ -398,41 +496,62 @@ export default class SessionOverlay {
   // PR & previous sets computation
   // ---------------------------------------------------------------------------
 
+  /**
+   * Meilleur 1RM estimé de chaque exercice dans l'historique. La règle est
+   * celle de stats.js : deriveSession() met la table à jour au passage quand
+   * on lui présente les séances dans l'ordre chronologique.
+   */
   _computePRHistory(sessions) {
-    this._basePRHistory = {};
-    for (const sess of sessions) {
-      for (const ex of (sess.exercises || [])) {
-        for (const set of (ex.sets || [])) {
-          if (set.completed && set.weight > 0 && set.reps > 0) {
-            const e1rm = estimate1RM(set.weight, set.reps);
-            if (!this._basePRHistory[ex.exerciseId] || e1rm > this._basePRHistory[ex.exerciseId]) {
-              this._basePRHistory[ex.exerciseId] = e1rm;
-            }
-          }
-        }
-      }
+    const best = new Map();
+    for (const sess of sortChronologically(sessions)) {
+      if (sess.id === this._session?.id) continue;
+      deriveSession(sess, best);
     }
-    this._prHistory = { ...this._basePRHistory };
+    this._bestBefore = best;
   }
 
   /**
-   * Recalcule le meilleur 1RM d'un exercice : historique (base) + séries
-   * cochées de la séance en cours. Utilisé au décochage/suppression d'une
-   * série pour que le PR redevienne détectable au re-cochage.
+   * Remet d'aplomb les marques de record (`set.isPR`) de TOUTE la séance en
+   * cours, avec la règle de stats.js (deriveSession) appliquée à partir de
+   * l'historique. À appeler après chaque changement qui peut déplacer un
+   * record : coche, poids ou répétitions d'une série cochée, suppression,
+   * remplacement ou déplacement d'un exercice.
+   *
+   * @returns {Set<object>} les séries qui viennent de devenir des records
    */
-  _recomputeExercisePR(exerciseId) {
-    let best = this._basePRHistory[exerciseId] || 0;
-    for (const ex of (this._session?.exercises || [])) {
-      if (ex.exerciseId !== exerciseId) continue;
-      for (const set of ex.sets) {
-        if (set.completed && set.type !== 'timer') {
-          const e1rm = estimate1RM(set.weight, set.reps);
-          if (e1rm > best) best = e1rm;
-        }
-      }
-    }
-    if (best > 0) this._prHistory[exerciseId] = best;
-    else delete this._prHistory[exerciseId];
+  _refreshRecords() {
+    const gained = new Set();
+    if (!this._session) return gained;
+    const derived = deriveSession(this._session, new Map(this._bestBefore));
+    if (!derived) return gained;
+    this._session.exercises.forEach((ex, i) => {
+      const fixed = derived.exercises[i];
+      if (!fixed || fixed === ex) return; // bloc déjà juste
+      ex.sets.forEach((set, j) => {
+        const isPR = Boolean(fixed.sets[j]?.isPR);
+        if (Boolean(set.isPR) === isPR) return;
+        set.isPR = isPR;
+        if (isPR) gained.add(set);
+      });
+    });
+    return gained;
+  }
+
+  /** Aligne les badges « PR » affichés sur les marques de record des séries. */
+  _syncRecordBadges() {
+    if (!this._session) return;
+    this._overlay.querySelectorAll('.session-set-row:not(.session-set-row--timer)').forEach((row) => {
+      const set = this._session.exercises[Number(row.dataset.exIdx)]?.sets[Number(row.dataset.si)];
+      const end = row.querySelector('.session-set-row__end');
+      if (!set || !end) return;
+      const badge = end.querySelector('.session-set-row__pr');
+      if (set.isPR && !badge) end.insertAdjacentHTML('afterbegin', this._prBadgeHtml());
+      else if (!set.isPR && badge) badge.remove();
+    });
+  }
+
+  _prBadgeHtml() {
+    return `<span class="session-set-row__pr">${escapeHtml(t('session.pr_badge'))}</span>`;
   }
 
   _computePrevSets(sessions, routineId, mode) {
@@ -529,6 +648,14 @@ export default class SessionOverlay {
     });
     // Écran allumé pendant la séance en plein écran
     if (this._session) this._acquireWakeLock();
+    // Bouton retour : l'écran agrandi est une couche, « retour » le réduit
+    // (au lieu de changer d'onglet ou de quitter l'appli derrière lui).
+    if (!this._layer?.isOpen) {
+      this._layer = openLayer(() => { if (this._session) this._minimize(); });
+    }
+    // Fenêtre du minuteur restée dans l'écran réduit (reprise d'un brouillon) :
+    // elle redevient visible, donc fermable par « retour ».
+    this._syncTimerLayer();
   }
 
   _hide() {
@@ -539,6 +666,13 @@ export default class SessionOverlay {
       this._hideTimeout = null;
     }, 400);
     this._releaseWakeLock();
+    // L'écran n'est plus affiché : ses couches « retour » n'ont plus lieu
+    // d'être (sans effet si c'est « retour » qui vient de les dépiler).
+    this._cancelReorder();
+    this._timerLayer?.release();
+    this._timerLayer = null;
+    this._layer?.release();
+    this._layer = null;
   }
 
   _minimize() {
@@ -597,37 +731,34 @@ export default class SessionOverlay {
       this._buildExerciseBlock(ex, i)
     ).join('');
 
+    // La fenêtre du minuteur vit dans l'overlay : on la garde par-dessus le
+    // nouveau rendu (elle a son état, ses champs en cours de saisie).
+    const timerModal = document.getElementById('session-timer-modal');
+
     this._overlay.innerHTML = `
       <div class="session">
-        <div class="session__header">
-          <button class="btn btn--icon session__btn-minimize" data-action="minimize" aria-label="Réduire">
-            <i class="fa-solid fa-chevron-down"></i>
-          </button>
-          <button class="session__btn-timer${this._globalInterval ? ' session__btn-timer--running' : ''}" data-action="open-timer-modal" aria-label="Minuteur de repos">
-            <i class="fa-regular fa-stopwatch fa-lg"></i>${this._globalInterval ? ` ${this._formatRestTime(this._globalRemaining)}` : ''}
-          </button>
-          <span class="session__timer" id="session-timer">${this._formatElapsed(this._elapsed)}</span>
-          <button class="session__btn-finish" data-action="finish">
-            ${t('session.finish')}
-          </button>
-        </div>
+        ${this._buildHeader()}
         <div class="session__title-row">
           <span class="session__name">${escapeHtml(this._session.name)}</span>
         </div>
         <div class="session__content" id="session-content">
           ${exercisesHtml}
           <div class="session__bottom-actions">
-            <button class="session-add-exercise" data-action="add-exercise">
-              <i class="fa-solid fa-plus"></i>
+            <button type="button" class="session-add-exercise" data-action="add-exercise">
+              <i class="fa-solid fa-plus" aria-hidden="true"></i>
               ${t('session.add_exercise')}
             </button>
-            <button class="session-cancel" data-action="cancel-session">
+            <button type="button" class="session-cancel" data-action="cancel-session">
               ${t('session.cancel')}
             </button>
           </div>
         </div>
       </div>`;
     // Event delegation handlers are already bound in constructor — no re-attach needed.
+    if (timerModal) {
+      this._overlay.appendChild(timerModal);
+      timerModal.style.top = `${this._overlay.scrollTop}px`;
+    }
 
     // Re-insert inline bar and update header pill if a countdown was already running
     if (this._restInterval !== null) {
@@ -635,32 +766,84 @@ export default class SessionOverlay {
     }
   }
 
+  /** En-tête collant : réduire, minuteur, chrono de la séance, terminer. */
+  _buildHeader() {
+    return `
+        <div class="session__header">
+          <button type="button" class="session__btn-minimize" data-action="minimize" aria-label="${escapeHtml(t('session.minimize_aria'))}">
+            <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="session__btn-timer${this._globalInterval ? ' session__btn-timer--running' : ''}" data-action="open-timer-modal" aria-label="${escapeHtml(t('timer.open_aria'))}">
+            <i class="fa-regular fa-stopwatch fa-lg" aria-hidden="true"></i>${this._globalInterval ? ` ${this._formatRestTime(this._globalRemaining)}` : ''}
+          </button>
+          <span class="session__timer" id="session-timer">${this._formatElapsed(this._elapsed)}</span>
+          <button type="button" class="session__btn-finish" data-action="finish">
+            ${t('session.finish')}
+          </button>
+        </div>`;
+  }
+
   // ---------------------------------------------------------------------------
   // Build HTML: exercise block
   // ---------------------------------------------------------------------------
 
+  /**
+   * Nom affiché d'un exercice de la séance. Un exercice supprimé de la liste
+   * depuis (ou absent dès le départ) garde le nom recopié dans la séance, à
+   * défaut « Exercice inconnu ».
+   */
+  _exerciseLabel(ex) {
+    return this._getExercise(ex.exerciseId)?.name || ex.exerciseName || t('session.exercise_unknown');
+  }
+
   _buildExerciseBlock(ex, exIdx) {
+    // Tout exercice de la séance est affiché : un bloc invisible resterait
+    // dans les données (et dans l'historique) sans que l'on puisse y toucher.
     const exercise = this._getExercise(ex.exerciseId);
-    if (!exercise) return '';
+    const name    = this._exerciseLabel(ex);
     const color   = colorForId(ex.exerciseId);
-    const initial = exercise.name.trim().charAt(0).toUpperCase();
+    const initial = name.trim().charAt(0).toUpperCase();
 
     const setsHtml = this._buildSetsTable(ex, exIdx);
 
+    const tag = exercise?.isArchived
+      ? `<span class="session-exercise__tag">${escapeHtml(t('session.exercise_archived'))}</span>`
+      : '';
+    // Exercice introuvable : signalé, avec les deux issues en clair.
+    const missingNotice = exercise ? '' : `
+        <div class="session-exercise__missing" role="note">
+          <p class="session-exercise__missing-text">
+            <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+            ${escapeHtml(t('session.exercise_missing_notice'))}
+          </p>
+          <div class="session-exercise__missing-actions">
+            <button type="button" class="session-exercise__missing-btn" data-action="replace-ex" data-ex-idx="${exIdx}">
+              ${escapeHtml(t('session.replace_exercise'))}
+            </button>
+            <button type="button" class="session-exercise__missing-btn session-exercise__missing-btn--danger" data-action="remove-ex" data-ex-idx="${exIdx}">
+              ${escapeHtml(t('session.remove_exercise'))}
+            </button>
+          </div>
+        </div>`;
+
     return `
-      <div class="session-exercise" id="session-ex-${exIdx}">
+      <div class="session-exercise${exercise ? '' : ' session-exercise--missing'}" id="session-ex-${exIdx}">
         <div class="session-exercise__header">
           <div class="session-exercise__icon" style="background:${color}22;color:${color};">
-            ${initial}
+            ${escapeHtml(initial)}
           </div>
-          <span class="session-exercise__name">${escapeHtml(exercise.name)}</span>
-          <button class="btn btn--icon" data-action="open-ex-menu" data-ex-idx="${exIdx}" aria-label="Options">
-            <i class="fa-solid fa-ellipsis-vertical"></i>
+          <span class="session-exercise__name">${escapeHtml(name)}</span>
+          ${tag}
+          <button type="button" class="session-exercise__menu" data-action="open-ex-menu" data-ex-idx="${exIdx}"
+                  aria-label="${escapeHtml(t('session.exercise_menu_aria', { name }))}">
+            <i class="fa-solid fa-ellipsis-vertical" aria-hidden="true"></i>
           </button>
         </div>
+        ${missingNotice}
         <textarea
           class="session-exercise__note"
-          placeholder="${t('session.note_ph')}"
+          placeholder="${escapeHtml(t('session.note_ph'))}"
+          aria-label="${escapeHtml(t('session.note_ph'))}"
           data-action="note-input"
           data-ex-idx="${exIdx}"
           rows="1"
@@ -668,8 +851,8 @@ export default class SessionOverlay {
         <div class="session-sets" id="session-sets-${exIdx}">
           ${setsHtml}
         </div>
-        <button class="session-add-set" data-action="add-set" data-ex-idx="${exIdx}">
-          <i class="fa-solid fa-plus"></i>${t('session.add_series')}
+        <button type="button" class="session-add-set" data-action="add-set" data-ex-idx="${exIdx}">
+          <i class="fa-solid fa-plus" aria-hidden="true"></i>${t('session.add_series')}
         </button>
       </div>`;
   }
@@ -688,47 +871,58 @@ export default class SessionOverlay {
         <span class="session-sets__col-check"></span>
       </div>`;
 
-    const rows = ex.sets.map((set, si) => this._buildSetRow(set, si, exIdx, this._prevSetFor(ex, si))).join('');
+    const rows = ex.sets.map((set, si) => this._buildSetRow(set, si, exIdx, this._prevSetFor(ex, si), this._setNumber(ex, si))).join('');
 
     return headerRow + rows;
   }
 
-  _buildSetRow(set, si, exIdx, prevSet) {
+  /** Numéro d'une série dans son bloc : les lignes de minuteur ne comptent pas. */
+  _setNumber(ex, si) {
+    let n = 0;
+    for (let i = 0; i <= si; i++) {
+      if (ex.sets[i]?.type !== 'timer') n++;
+    }
+    return n;
+  }
+
+  _buildSetRow(set, si, exIdx, prevSet, number = si + 1) {
     // Timer row — special layout, no weight/reps
     if (set.type === 'timer') {
       const doneClass = set.completed ? ' session-set-row--timer-done' : '';
       return `
       <div class="session-set-row session-set-row--timer${doneClass}" data-ex-idx="${exIdx}" data-si="${si}">
-        <span class="session-set-row__timer-icon"><i class="fa-regular fa-stopwatch fa-lg"></i></span>
-        <span class="session-set-row__timer-duration">${this._formatRestTime(set.duration ?? 90)}</span>
+        <span class="session-set-row__timer-icon"><i class="fa-regular fa-stopwatch fa-lg" aria-hidden="true"></i></span>
+        <span class="session-set-row__timer-duration">${this._formatRestTime(set.duration ?? this._restDuration)}</span>
         ${set.completed
-          ? `<i class="fa-solid fa-circle-check" style="color:var(--success);font-size:20px;padding:0 var(--space-3);"></i>`
-          : `<button class="session-set-row__timer-start" data-action="start-timer-row" data-ex-idx="${exIdx}" data-si="${si}">DÉMARRER</button>
-             <button class="session-set-row__timer-remove" data-action="remove-timer-row" data-ex-idx="${exIdx}" data-si="${si}" aria-label="Supprimer le minuteur"><i class="fa-solid fa-xmark"></i></button>`}
+          ? `<i class="fa-solid fa-circle-check session-set-row__timer-check" aria-hidden="true"></i>`
+          : `<button type="button" class="session-set-row__timer-start" data-action="start-timer-row" data-ex-idx="${exIdx}" data-si="${si}">${escapeHtml(t('timer.start'))}</button>
+             <button type="button" class="session-set-row__timer-remove" data-action="remove-timer-row" data-ex-idx="${exIdx}" data-si="${si}" aria-label="${escapeHtml(t('timer.row_remove_aria'))}"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>`}
       </div>`;
     }
 
-    const typeLabel = set.type === 'warmup' ? 'W' : set.type === 'drop' ? 'D' : set.type === 'failure' ? 'F' : String(si + 1);
+    const typeLabel = set.type === 'warmup' ? 'W' : set.type === 'drop' ? 'D' : set.type === 'failure' ? 'F' : String(number);
     const typeClass = set.type === 'warmup' ? 'type-warmup' : set.type === 'drop' ? 'type-drop' : set.type === 'failure' ? 'type-failure' : 'type-normal';
-    // Réglage lockCompletedSets : série cochée → inputs en lecture seule
+    // Réglage lockCompletedSets : série cochée → inputs en lecture seule.
+    // Le bouton de type reste actif : son menu porte « Supprimer la série ».
     const locked    = !!(this._settings.lockCompletedSets && set.completed);
     const lockAttr  = locked ? ' disabled' : '';
     const doneClass = set.completed ? ' session-set-row--done' : '';
     const checkIcon = set.completed ? 'fa-solid fa-circle-check' : 'fa-regular fa-circle-check';
     const checkClass = set.completed ? ' session-set-row__check--checked' : '';
-    const prBadge   = set.isPR ? `<span class="session-set-row__pr">PR</span>` : '';
+    const prBadge   = set.isPR ? this._prBadgeHtml() : '';
 
     const prevText = (prevSet && (prevSet.weight > 0 || prevSet.reps > 0))
-      ? `${prevSet.weight > 0 ? prevSet.weight + 'kg' : ''}${prevSet.weight > 0 && prevSet.reps > 0 ? '×' : ''}${prevSet.reps > 0 ? prevSet.reps : ''}`
+      ? `${prevSet.weight > 0 ? formatNumber(prevSet.weight) + 'kg' : ''}${prevSet.weight > 0 && prevSet.reps > 0 ? '×' : ''}${prevSet.reps > 0 ? formatNumber(prevSet.reps) : ''}`
       : '—';
 
     return `
       <div class="set-row-wrap">
-        <button class="set-row-delete" data-action="delete-set" data-ex-idx="${exIdx}" data-si="${si}" aria-label="Supprimer la série">
-          <i class="fa-solid fa-trash"></i>
+        <button type="button" class="set-row-delete" tabindex="-1" data-action="delete-set" data-ex-idx="${exIdx}" data-si="${si}" aria-label="${escapeHtml(t('session.delete_set'))}">
+          <i class="fa-solid fa-trash" aria-hidden="true"></i>
         </button>
         <div class="session-set-row${doneClass}" data-ex-idx="${exIdx}" data-si="${si}">
-          <button class="session-set-row__type ${typeClass}" data-action="show-type-picker" data-ex-idx="${exIdx}" data-si="${si}"${lockAttr}>
+          <button type="button" class="session-set-row__type ${typeClass}" data-action="show-type-picker" data-ex-idx="${exIdx}" data-si="${si}"
+                  aria-haspopup="menu" aria-label="${escapeHtml(t('session.set_menu_aria', { n: number }))}">
             ${typeLabel}
           </button>
           <span class="session-set-row__prev">${prevText}</span>
@@ -737,6 +931,7 @@ export default class SessionOverlay {
             type="number" min="0" step="0.5" inputmode="decimal"
             value="${set.weight > 0 ? set.weight : ''}"
             placeholder="—"
+            aria-label="${escapeHtml(t('session.weight_aria', { n: number }))}"
             data-field="weight" data-ex-idx="${exIdx}" data-si="${si}"${lockAttr}
           >
           <input
@@ -744,12 +939,14 @@ export default class SessionOverlay {
             type="number" min="0" step="1" inputmode="numeric"
             value="${set.reps > 0 ? set.reps : ''}"
             placeholder="—"
+            aria-label="${escapeHtml(t('session.reps_aria', { n: number }))}"
             data-field="reps" data-ex-idx="${exIdx}" data-si="${si}"${lockAttr}
           >
           <span class="session-set-row__end">
             ${prBadge}
-            <button class="session-set-row__check${checkClass}" data-action="toggle-set" data-ex-idx="${exIdx}" data-si="${si}">
-              <i class="${checkIcon}"></i>
+            <button type="button" class="session-set-row__check${checkClass}" data-action="toggle-set" data-ex-idx="${exIdx}" data-si="${si}"
+                    aria-pressed="${set.completed ? 'true' : 'false'}" aria-label="${escapeHtml(t('session.check_aria', { n: number }))}">
+              <i class="${checkIcon}" aria-hidden="true"></i>
             </button>
           </span>
         </div>
@@ -759,17 +956,6 @@ export default class SessionOverlay {
   // ---------------------------------------------------------------------------
   // Targeted re-renders
   // ---------------------------------------------------------------------------
-
-  _reRenderExerciseBlock(exIdx) {
-    const el = document.getElementById(`session-ex-${exIdx}`);
-    if (!el) return;
-    const ex = this._session.exercises[exIdx];
-    const html = this._buildExerciseBlock(ex, exIdx);
-    const temp = document.createElement('div');
-    temp.innerHTML = html;
-    el.replaceWith(temp.firstElementChild);
-    // Re-bind note textarea auto-resize (input events bubble to overlay handler)
-  }
 
   _reRenderSetsSection(exIdx) {
     const setsEl = document.getElementById(`session-sets-${exIdx}`);
@@ -783,20 +969,36 @@ export default class SessionOverlay {
     }
   }
 
+  /** Redessine les séries de tous les blocs (réglage ou historique changé). */
+  _reRenderAllSets() {
+    if (!this._session) return;
+    this._session.exercises.forEach((_, exIdx) => this._reRenderSetsSection(exIdx));
+  }
+
   // ---------------------------------------------------------------------------
   // Event handlers (bound once in constructor via delegation)
   // ---------------------------------------------------------------------------
 
   _onOverlayInput(e) {
+    if (!this._session || this._saving) return;
     const field = e.target.dataset.field;
     const exIdx = parseInt(e.target.dataset.exIdx);
     const si    = parseInt(e.target.dataset.si);
 
     // Weight / reps inputs (clampés à 0 : pas de valeurs négatives)
     if (field && !isNaN(exIdx) && !isNaN(si)) {
+      const set = this._session.exercises[exIdx]?.sets[si];
+      if (!set) return;
       const val = Math.max(0, parseFloat(e.target.value) || 0);
-      if (field === 'weight') this._session.exercises[exIdx].sets[si].weight = val;
-      if (field === 'reps')   this._session.exercises[exIdx].sets[si].reps   = val;
+      if (field === 'weight') set.weight = val;
+      if (field === 'reps')   set.reps   = val;
+      // Série déjà cochée : son 1RM estimé vient de changer, un record peut
+      // apparaître, disparaître ou passer à une autre série. Seuls les badges
+      // sont retouchés (le champ en cours de saisie garde le focus).
+      if (set.completed) {
+        this._refreshRecords();
+        this._syncRecordBadges();
+      }
       this._saveDraftDebounced();
       return;
     }
@@ -804,16 +1006,27 @@ export default class SessionOverlay {
     // Note textarea
     if (e.target.dataset.action === 'note-input') {
       const idx = parseInt(e.target.dataset.exIdx);
-      if (!isNaN(idx)) {
+      if (!isNaN(idx) && this._session.exercises[idx]) {
         this._session.exercises[idx].note = e.target.value;
         this._saveDraftDebounced();
       }
     }
   }
 
+  /** Entrée dans les champs de la fenêtre du minuteur = « Démarrer ». */
+  _onOverlayKeydown(e) {
+    if (e.key !== 'Enter') return;
+    if (!e.target.closest?.('[data-role="timer-custom-form"]')) return;
+    if (e.target.tagName !== 'INPUT' || e.target.type === 'checkbox') return;
+    e.preventDefault();
+    this._startCustomTimer();
+  }
+
   _onOverlayClick(e) {
     const target = e.target.closest('[data-action]');
-    if (!target) return;
+    // Pas d'action sans séance (résumé affiché) ni pendant l'écriture de fin
+    // de séance (ce qui serait modifié ne serait pas enregistré).
+    if (!target || !this._session || this._saving) return;
     const action = target.dataset.action;
     const exIdx  = parseInt(target.dataset.exIdx);
     const si     = parseInt(target.dataset.si);
@@ -821,16 +1034,6 @@ export default class SessionOverlay {
     switch (action) {
       case 'minimize':
         this._minimize();
-        break;
-
-      case 'reset-timer':
-        // Le chrono est calculé depuis startTime : reset = nouveau startTime
-        if (this._session) {
-          this._session.startTime = Date.now();
-          this._saveDraft();
-        }
-        this._syncElapsed();
-        this._updateTimerDisplay();
         break;
 
       case 'finish':
@@ -852,30 +1055,6 @@ export default class SessionOverlay {
       case 'show-type-picker':
         if (!isNaN(exIdx) && !isNaN(si)) this._showTypePicker(target, exIdx, si);
         break;
-
-      case 'select-type': {
-        const newType = target.dataset.type;
-        if (!isNaN(exIdx) && !isNaN(si) && newType) {
-          this._session.exercises[exIdx].sets[si].type = newType;
-          document.querySelector('.session-type-popup')?.remove();
-          this._saveDraft();
-          this._reRenderSetsSection(exIdx);
-        }
-        break;
-      }
-
-      case 'add-timer-row': {
-        if (!isNaN(exIdx) && !isNaN(si)) {
-          const sets = this._session.exercises[exIdx].sets;
-          if (sets[si + 1]?.type !== 'timer') {
-            sets.splice(si + 1, 0, { type: 'timer', duration: this._restDuration, completed: false, weight: 0, reps: 0, isPR: false });
-            document.querySelector('.session-type-popup')?.remove();
-            this._saveDraft();
-            this._reRenderSetsSection(exIdx);
-          }
-        }
-        break;
-      }
 
       case 'start-timer-row': {
         if (!isNaN(exIdx) && !isNaN(si)) {
@@ -905,23 +1084,11 @@ export default class SessionOverlay {
         break;
       }
 
-      case 'cancel-delete':
-        document.getElementById('session-delete-confirm')?.remove();
-        this._closeOpenSwipeRow();
-        break;
-
-      case 'confirm-delete': {
-        document.getElementById('session-delete-confirm')?.remove();
-        if (!isNaN(exIdx) && !isNaN(si)) {
-          this._deleteSet(exIdx, si);
-        }
-        break;
-      }
-
       case 'add-set': {
-        if (!isNaN(exIdx)) {
-          const sets = this._session.exercises[exIdx].sets;
-          const last = sets[sets.length - 1];
+        const sets = this._session.exercises[exIdx]?.sets;
+        if (sets) {
+          // Valeurs reprises de la dernière vraie série (pas d'une ligne de minuteur)
+          const last = [...sets].reverse().find(s => s.type !== 'timer');
           sets.push({
             type:      'normal',
             weight:    last ? last.weight : 0,
@@ -937,6 +1104,15 @@ export default class SessionOverlay {
 
       case 'open-ex-menu':
         if (!isNaN(exIdx)) this._openExerciseMenu(exIdx);
+        break;
+
+      // Boutons du bandeau « exercice introuvable » (mêmes actions que le menu)
+      case 'replace-ex':
+        if (this._session.exercises[exIdx]) this._openExercisePicker(this._session.exercises[exIdx]);
+        break;
+
+      case 'remove-ex':
+        if (this._session.exercises[exIdx]) this._removeExercise(this._session.exercises[exIdx]);
         break;
 
       // Inline rest bar controls
@@ -964,121 +1140,73 @@ export default class SessionOverlay {
         break;
 
       case 'timer-modal-close':
-        document.getElementById('session-timer-modal')?.remove();
+        this._closeTimerModal();
         break;
-
 
       case 'timer-preset': {
         const secs = parseInt(target.dataset.seconds, 10);
-        if (!isNaN(secs)) {
+        if (secs > 0) {
           this._startGlobalTimer(secs);
           this._showTimerModal();
         }
         break;
       }
 
-      case 'timer-custom': {
-        const modal = document.getElementById('session-timer-modal');
-        if (!modal) break;
-        modal.innerHTML = `
-          <div class="timer-modal__header">
-            <button class="timer-modal__close" data-action="timer-modal-close"><i class="fa-solid fa-xmark"></i></button>
-            <span class="timer-modal__title">Minuteur personnalisé</span>
-            <span></span>
-          </div>
-          <div class="timer-modal__custom-form">
-            <label class="timer-modal__custom-label">Durée (minutes)</label>
-            <input class="timer-modal__custom-input" id="timer-custom-input" type="number" min="1" max="60" value="3" inputmode="numeric">
-            <button class="timer-modal__custom-start" data-action="timer-custom-start">DÉMARRER</button>
-          </div>`;
-        setTimeout(() => document.getElementById('timer-custom-input')?.focus(), 50);
+      case 'timer-custom-start':
+        this._startCustomTimer();
         break;
-      }
 
-      case 'timer-custom-start': {
-        const val = parseInt(document.getElementById('timer-custom-input')?.value, 10);
-        if (!isNaN(val) && val > 0) {
-          this._startGlobalTimer(val * 60);
-          this._showTimerModal();
-        }
+      case 'timer-custom-remove': {
+        const secs = parseInt(target.dataset.seconds, 10);
+        if (secs > 0) this._removeCustomDuration(secs);
         break;
       }
     }
   }
 
   // ---------------------------------------------------------------------------
-  // Type picker popup
+  // Menu de la série (composant partagé) : type, minuteur, suppression
   // ---------------------------------------------------------------------------
 
   _showTypePicker(btn, exIdx, si) {
-    // Remove any existing picker
-    document.querySelector('.session-type-popup')?.remove();
+    const ex  = this._session?.exercises[exIdx];
+    const set = ex?.sets[si];
+    if (!set || set.type === 'timer') return;
+    // Série cochée verrouillée : son type ne change plus, mais on doit
+    // toujours pouvoir la supprimer sans passer par le glissement.
+    const locked = !!(this._settings.lockCompletedSets && set.completed);
 
-    const types = [
-      { id: 'normal',  label: 'Normal',           abbr: String(si + 1) },
-      { id: 'warmup',  label: 'Échauffement',      abbr: 'W' },
-      { id: 'drop',    label: 'Série dégressive',  abbr: 'D' },
-      { id: 'failure', label: 'Échec',             abbr: 'F' },
-    ];
-
-    const popup = document.createElement('div');
-    popup.className = 'session-type-popup';
-    popup.innerHTML = types.map(tp => `
-      <button class="session-type-popup__item" data-action="select-type"
-              data-ex-idx="${exIdx}" data-si="${si}" data-type="${tp.id}">
-        <span class="session-type-popup__abbr">${escapeHtml(tp.abbr)}</span>
-        <span>${escapeHtml(tp.label)}</span>
-      </button>`).join('') +
-      `<hr class="session-type-popup__divider">
-      <button class="session-type-popup__item" data-action="add-timer-row"
-              data-ex-idx="${exIdx}" data-si="${si}">
-        <span class="session-type-popup__abbr session-type-popup__abbr--timer">
-          <i class="fa-regular fa-stopwatch fa-lg"></i>
-        </span>
-        <span>Ajouter un minuteur</span>
-      </button>`;
-
-    // Position the popup below the button, clamped to viewport
-    const rect = btn.getBoundingClientRect();
-    document.body.appendChild(popup);
-    const popupH = popup.offsetHeight;
-    const spaceBelow = window.innerHeight - rect.bottom - 8;
-    const top = spaceBelow >= popupH
-      ? rect.bottom + 4
-      : rect.top - popupH - 4;
-    popup.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 8))}px`;
-    popup.style.top  = `${top}px`;
-
-    // Close on outside click
-    const closePopup = (e) => {
-      if (!popup.contains(e.target)) {
-        popup.remove();
-        document.removeEventListener('pointerdown', closePopup, true);
-      }
+    // Le menu vit hors de l'overlay et son action arrive plus tard : on
+    // retrouve la série par référence, pas par des index qui ont pu bouger.
+    const locate = () => {
+      const eIdx = this._session ? this._session.exercises.indexOf(ex) : -1;
+      const sIdx = eIdx === -1 ? -1 : ex.sets.indexOf(set);
+      return sIdx === -1 ? null : { eIdx, sIdx };
     };
-    setTimeout(() => document.addEventListener('pointerdown', closePopup, true), 0);
 
-    // Handle clicks inside popup (popup is in body, not in overlay → must self-handle)
-    popup.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-action]');
-      if (!btn) return;
-      const action  = btn.dataset.action;
-      const eIdx    = parseInt(btn.dataset.exIdx, 10);
-      const sIdx    = parseInt(btn.dataset.si,    10);
-      popup.remove();
-      document.removeEventListener('pointerdown', closePopup, true);
-      if (action === 'select-type' && !isNaN(eIdx) && !isNaN(sIdx)) {
-        this._session.exercises[eIdx].sets[sIdx].type = btn.dataset.type;
+    openSetTypeMenu(btn, {
+      setNumber: this._setNumber(ex, si),
+      current: set.type,
+      onType: locked ? undefined : (type) => {
+        const at = locate();
+        if (!at) return;
+        set.type = type;
         this._saveDraft();
-        this._reRenderSetsSection(eIdx);
-      } else if (action === 'add-timer-row' && !isNaN(eIdx) && !isNaN(sIdx)) {
-        const sets = this._session.exercises[eIdx].sets;
-        if (sets[sIdx + 1]?.type !== 'timer') {
-          sets.splice(sIdx + 1, 0, { type: 'timer', duration: this._restDuration, completed: false, weight: 0, reps: 0, isPR: false });
-          this._saveDraft();
-          this._reRenderSetsSection(eIdx);
-        }
-      }
+        this._reRenderSetsSection(at.eIdx);
+      },
+      onAddTimer: () => {
+        const at = locate();
+        if (!at || ex.sets[at.sIdx + 1]?.type === 'timer') return;
+        ex.sets.splice(at.sIdx + 1, 0, {
+          type: 'timer', duration: this._restDuration, completed: false, weight: 0, reps: 0, isPR: false,
+        });
+        this._saveDraft();
+        this._reRenderSetsSection(at.eIdx);
+      },
+      onDelete: () => {
+        const at = locate();
+        if (at) this._requestDeleteSet(at.eIdx, at.sIdx);
+      },
     });
   }
 
@@ -1087,22 +1215,39 @@ export default class SessionOverlay {
   // ---------------------------------------------------------------------------
 
   /** Supprime avec ou sans confirmation selon le réglage confirmDeleteSet. */
-  _requestDeleteSet(exIdx, si) {
-    if (this._settings.confirmDeleteSet === false) {
-      this._deleteSet(exIdx, si);
-    } else {
-      this._showDeleteConfirmation(exIdx, si);
+  async _requestDeleteSet(exIdx, si) {
+    const ex  = this._session?.exercises[exIdx];
+    const set = ex?.sets[si];
+    if (!set) return;
+
+    if (this._settings.confirmDeleteSet !== false) {
+      // Dialogue de l'appli : fermé par « retour », Échap ou un appui à côté.
+      const ok = await confirmDialog({
+        title: t('session.delete_set_confirm'),
+        confirmLabel: t('action.delete'),
+        danger: true,
+      });
+      if (!ok) {
+        this._closeOpenSwipeRow();
+        return;
+      }
     }
+
+    // La séance a pu bouger pendant la question : on retrouve la série.
+    const eIdx = this._session ? this._session.exercises.indexOf(ex) : -1;
+    const sIdx = eIdx === -1 ? -1 : ex.sets.indexOf(set);
+    if (sIdx !== -1) this._deleteSet(eIdx, sIdx);
   }
 
   _deleteSet(exIdx, si) {
     const sets = this._session?.exercises[exIdx]?.sets;
     if (!sets || !sets[si]) return;
-    const [removed] = sets.splice(si, 1);
-    // Si une série PR est supprimée, le meilleur 1RM doit être recalculé
-    if (removed?.isPR) this._recomputeExercisePR(this._session.exercises[exIdx].exerciseId);
+    sets.splice(si, 1);
+    // Une série cochée en moins : le record peut revenir à une autre série
+    this._refreshRecords();
     this._saveDraft();
     this._reRenderSetsSection(exIdx);
+    this._syncRecordBadges();
   }
 
   // ---------------------------------------------------------------------------
@@ -1111,7 +1256,8 @@ export default class SessionOverlay {
 
   _toggleSet(exIdx, si) {
     const ex  = this._session.exercises[exIdx];
-    const set = ex.sets[si];
+    const set = ex?.sets[si];
+    if (!set || set.type === 'timer') return;
     set.completed = !set.completed;
 
     // Haptic + sound feedback on completion
@@ -1120,21 +1266,11 @@ export default class SessionOverlay {
       this._playBeep(1);
     }
 
-    if (set.completed && set.weight > 0 && set.reps > 0) {
-      // Check for PR
-      const e1rm = estimate1RM(set.weight, set.reps);
-      const prev = this._prHistory[ex.exerciseId] || 0;
-      if (e1rm > prev) {
-        set.isPR = true;
-        this._prHistory[ex.exerciseId] = e1rm;
-        const exercise = this._getExercise(ex.exerciseId);
-        this._showToast(`${t('session.new_pr')}${exercise ? ' — ' + exercise.name : ''}`, 'success');
-      }
-    } else {
-      // Décochage : rollback du meilleur 1RM pour que le PR soit
-      // à nouveau détectable si la série est re-cochée.
-      set.isPR = false;
-      this._recomputeExercisePR(ex.exerciseId);
+    // Records : règle de stats.js sur toute la séance (cocher une série peut
+    // aussi retirer la marque à une série plus bas dans la liste).
+    const gained = this._refreshRecords();
+    if (set.completed && gained.has(set)) {
+      showToast(`${t('session.new_pr')} — ${this._exerciseLabel(ex)}`, 'success');
     }
 
     if (set.completed) {
@@ -1157,66 +1293,81 @@ export default class SessionOverlay {
     );
     const rowEl = toggleBtn?.closest('.set-row-wrap') ?? toggleBtn?.closest('.session-set-row');
     if (rowEl) {
-      const newHtml = this._buildSetRow(set, si, exIdx, this._prevSetFor(ex, si));
+      const newHtml = this._buildSetRow(set, si, exIdx, this._prevSetFor(ex, si), this._setNumber(ex, si));
       const temp = document.createElement('div');
       temp.innerHTML = newHtml;
       rowEl.replaceWith(temp.firstElementChild);
     }
+    // Les autres lignes ne sont pas redessinées : seuls leurs badges suivent
+    this._syncRecordBadges();
   }
 
   // ---------------------------------------------------------------------------
-  // Exercise menu (action sheet)
+  // Exercise menu (feuille de choix du socle)
   // ---------------------------------------------------------------------------
 
-  _openExerciseMenu(exIdx) {
-    const ex       = this._session.exercises[exIdx];
-    const exercise = this._getExercise(ex.exerciseId);
+  async _openExerciseMenu(exIdx) {
+    const ex = this._session?.exercises[exIdx];
+    if (!ex) return;
+    const count = this._session.exercises.length;
 
-    openModal(`
-      <div class="action-sheet">
-        <div class="action-sheet__title">${exercise ? escapeHtml(exercise.name) : '?'}</div>
-        <div class="action-sheet__item" data-action="open-plate-calc" data-ex-idx="${exIdx}">
-          <i class="fa-solid fa-calculator"></i>
-          ${t('plates.title')}
-        </div>
-        <div class="action-sheet__item" data-action="replace-ex" data-ex-idx="${exIdx}">
-          <i class="fa-solid fa-right-left"></i>
-          ${t('session.replace_exercise')}
-        </div>
-        <div class="action-sheet__item action-sheet__item--danger" data-action="remove-ex" data-ex-idx="${exIdx}">
-          <i class="fa-solid fa-trash"></i>
-          ${t('session.remove_exercise')}
-        </div>
-        <div class="action-sheet__item" data-action="close-sheet">
-          <i class="fa-solid fa-xmark"></i>
-          ${t('action.cancel')}
-        </div>
-      </div>`, {
-      // Backdrop → fermeture (dismissible par défaut)
-      onClick: (e) => {
-        const target = e.target.closest('[data-action]');
-        if (!target) return;
-        if (target.dataset.action === 'open-plate-calc') {
-          // Remplace le contenu de la modale par le calculateur (openModal
-          // rouvre à chaud, sans fermer l'overlay)
-          this._openPlateCalc(parseInt(target.dataset.exIdx, 10));
-        } else if (target.dataset.action === 'replace-ex') {
-          // Bascule à chaud vers le picker en mode remplacement
-          this._openExercisePicker(parseInt(target.dataset.exIdx, 10));
-        } else if (target.dataset.action === 'remove-ex') {
-          const [removed] = this._session.exercises.splice(parseInt(target.dataset.exIdx), 1);
-          // Si le repos en cours appartenait à cet exercice, l'arrêter
-          if (removed && this._restEx === removed) this._stopRestTimerImmediate();
-          if (removed) this._recomputeExercisePR(removed.exerciseId);
-          this._saveDraft();
-          closeModal();
-          // Re-render entire overlay content to reflect removal
-          this._render();
-        } else if (target.dataset.action === 'close-sheet') {
-          closeModal();
-        }
-      },
-    });
+    // « Monter » / « Descendre » : chemin visible du réordonnancement, qui
+    // n'existait que par un appui long sur le nom de l'exercice.
+    const choices = [
+      { value: 'plates',  label: t('plates.title'),             icon: 'fa-solid fa-calculator' },
+      exIdx > 0         && { value: 'up',   label: t('session.move_up'),   icon: 'fa-solid fa-arrow-down session-icon-flip' },
+      exIdx < count - 1 && { value: 'down', label: t('session.move_down'), icon: 'fa-solid fa-arrow-down' },
+      { value: 'replace', label: t('session.replace_exercise'), icon: 'fa-solid fa-right-left' },
+      { value: 'remove',  label: t('session.remove_exercise'),  icon: 'fa-solid fa-trash', danger: true },
+    ].filter(Boolean);
+
+    const choice = await choiceDialog({ title: this._exerciseLabel(ex), choices });
+
+    // La feuille est fermée ; l'exercice a pu bouger (ou la séance finir) entre-temps.
+    const idx = this._session ? this._session.exercises.indexOf(ex) : -1;
+    if (!choice || idx === -1) return;
+
+    switch (choice) {
+      case 'plates':  this._openPlateCalc(idx);       break;
+      case 'up':      this._moveExercise(idx, -1);    break;
+      case 'down':    this._moveExercise(idx, 1);     break;
+      case 'replace': this._openExercisePicker(ex);   break;
+      case 'remove':  this._removeExercise(ex);       break;
+    }
+  }
+
+  /** Déplace un exercice d'un cran (delta = -1 : monter, +1 : descendre). */
+  _moveExercise(exIdx, delta) {
+    const list = this._session?.exercises;
+    const to   = exIdx + delta;
+    if (!list || !list[exIdx] || to < 0 || to >= list.length) return;
+    const [moved] = list.splice(exIdx, 1);
+    list.splice(to, 0, moved);
+    this._afterReorder();
+    // Le bloc déplacé reste sous les yeux
+    document.getElementById(`session-ex-${to}`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /** Après tout changement d'ordre des exercices (menu ou glisser-déposer). */
+  _afterReorder() {
+    // Même exercice présent dans deux blocs : l'ordre des lignes décide de
+    // laquelle porte le record.
+    this._refreshRecords();
+    this._saveDraft();
+    this._render();
+  }
+
+  /** Retire un exercice de la séance (menu ou bandeau « exercice introuvable »). */
+  _removeExercise(ex) {
+    const idx = this._session ? this._session.exercises.indexOf(ex) : -1;
+    if (idx === -1) return;
+    this._session.exercises.splice(idx, 1);
+    // Si le repos en cours appartenait à cet exercice, l'arrêter
+    if (this._restEx === ex) this._stopRestTimerImmediate();
+    this._refreshRecords();
+    this._saveDraft();
+    // Re-render entire overlay content to reflect removal
+    this._render();
   }
 
   // ---------------------------------------------------------------------------
@@ -1288,12 +1439,12 @@ export default class SessionOverlay {
     const plateClass = (w) => `plate--${String(w).replace('.', '-')}`;
 
     const paletteHtml = PLATE_SET.map(w => `
-      <button class="plate-calc__plate ${plateClass(w)}" data-action="plate-add" data-w="${w}"
-              aria-label="${t('plates.add_aria', { w })}">${w}</button>`).join('');
+      <button type="button" class="plate-calc__plate ${plateClass(w)}" data-action="plate-add" data-w="${w}"
+              aria-label="${escapeHtml(t('plates.add_aria', { w: formatNumber(w) }))}">${formatNumber(w)}</button>`).join('');
 
     const barsHtml = BAR_OPTIONS.map(w => `
-      <button class="plate-calc__bar${w === barWeight ? ' plate-calc__bar--active' : ''}"
-              data-action="plate-bar" data-bar="${w}">${w} kg</button>`).join('');
+      <button type="button" class="plate-calc__bar${w === barWeight ? ' plate-calc__bar--active' : ''}"
+              data-action="plate-bar" data-bar="${w}" aria-pressed="${w === barWeight}">${formatNumber(w)} kg</button>`).join('');
 
     // Vue latérale de la barre : manche + épaulement + disques (un rectangle
     // vertical par disque, du plus lourd au plus léger, comme en vrai).
@@ -1302,11 +1453,11 @@ export default class SessionOverlay {
       const plates = [];
       PLATE_SET.forEach(w => { for (let i = 0; i < counts[w]; i++) plates.push(w); });
       const platesHtml = plates.map(w => `
-        <button class="barbell__plate ${plateClass(w)}" data-action="plate-remove" data-w="${w}"
-                aria-label="${t('plates.remove_aria', { w })}">${w}</button>`).join('');
+        <button type="button" class="barbell__plate ${plateClass(w)}" data-action="plate-remove" data-w="${w}"
+                aria-label="${escapeHtml(t('plates.remove_aria', { w: formatNumber(w) }))}">${formatNumber(w)}</button>`).join('');
       return `
         <div class="barbell">
-          <span class="barbell__bar-end">${barWeight} kg</span>
+          <span class="barbell__bar-end">${formatNumber(barWeight)} kg</span>
           <span class="barbell__collar"></span>
           <div class="barbell__plates">${platesHtml}</div>
         </div>`;
@@ -1316,7 +1467,7 @@ export default class SessionOverlay {
       const stackEl = document.getElementById('plate-calc-stack');
       const totalEl = document.getElementById('plate-calc-total');
       if (stackEl) stackEl.innerHTML = barbellHtml();
-      if (totalEl) totalEl.textContent = `${totalKg()} kg`;
+      if (totalEl) totalEl.textContent = `${formatNumber(totalKg())} kg`;
     };
 
     const { el } = openModal(`
@@ -1324,8 +1475,8 @@ export default class SessionOverlay {
         <div class="modal__handle"></div>
         <div class="plate-calc__header">
           <h2 class="plate-calc__title">${t('plates.title')}</h2>
-          <button class="btn btn--icon" data-action="close-plate-calc" aria-label="Fermer">
-            <i class="fa-solid fa-xmark"></i>
+          <button type="button" class="plate-calc__close" data-action="close-plate-calc" aria-label="${escapeHtml(t('action.close'))}">
+            <i class="fa-solid fa-xmark" aria-hidden="true"></i>
           </button>
         </div>
         <div class="plate-calc__body">
@@ -1339,7 +1490,7 @@ export default class SessionOverlay {
           <div class="plate-calc__palette">${paletteHtml}</div>
           <div class="plate-calc__stack-head">
             <span class="plate-calc__label">${t('plates.per_side')}</span>
-            <button class="plate-calc__reset" data-action="plate-reset">${t('plates.reset')}</button>
+            <button type="button" class="plate-calc__reset" data-action="plate-reset">${t('plates.reset')}</button>
           </div>
           <div id="plate-calc-stack"></div>
         </div>
@@ -1369,7 +1520,9 @@ export default class SessionOverlay {
           if (!BAR_OPTIONS.includes(w)) return;
           barWeight = w;
           el.querySelectorAll('.plate-calc__bar').forEach(btn => {
-            btn.classList.toggle('plate-calc__bar--active', parseFloat(btn.dataset.bar) === w);
+            const active = parseFloat(btn.dataset.bar) === w;
+            btn.classList.toggle('plate-calc__bar--active', active);
+            btn.setAttribute('aria-pressed', String(active));
           });
           update();
           this._savePlateCalcBar(w);
@@ -1379,177 +1532,89 @@ export default class SessionOverlay {
     update();
   }
 
-  /** Persiste le choix de barre dans profile.settings.plateCalc.barWeight. */
+  /**
+   * Persiste le choix de barre dans profile.settings.plateCalc.barWeight.
+   * dbUpdateProfile relit le profil avant d'écrire : un réglage modifié
+   * ailleurs pendant la séance n'est pas écrasé par une copie périmée.
+   */
   _savePlateCalcBar(weight) {
     this._settings.plateCalc = { ...(this._settings.plateCalc || {}), barWeight: weight };
-    dbGetProfile()
-      .then(profile => {
-        if (!profile) return;
-        profile.settings = profile.settings || {};
-        profile.settings.plateCalc = { ...(profile.settings.plateCalc || {}), barWeight: weight };
-        return dbSaveProfile(profile);
-      })
-      .catch(() => { /* persistance non bloquante */ });
+    dbUpdateProfile((profile) => {
+      profile.settings.plateCalc = { ...(profile.settings.plateCalc || {}), barWeight: weight };
+    }).catch(() => { /* persistance non bloquante */ });
   }
 
   // ---------------------------------------------------------------------------
-  // Exercise picker
+  // Exercise picker (sélecteur partagé du socle)
   // ---------------------------------------------------------------------------
 
   /**
-   * Picker d'exercices plein écran.
+   * Sélecteur d'exercice plein écran.
    * Sans argument : ajoute l'exercice choisi à la séance.
-   * Avec `replaceExIdx` : remplace l'exercice à cet index en CONSERVANT ses
-   * séries (poids, réps, coches) — cf. _replaceExercise.
+   * Avec `replaceEx` (un bloc de la séance) : remplace son exercice en
+   * CONSERVANT ses séries (poids, réps, coches) — cf. _replaceExercise.
    */
-  _openExercisePicker(replaceExIdx = null) {
-    let search = '';
-    const isReplace = replaceExIdx !== null && !isNaN(replaceExIdx);
+  async _openExercisePicker(replaceEx = null) {
+    // Liste relue à chaque ouverture : un exercice créé, renommé ou archivé
+    // depuis le début de la séance doit s'y retrouver.
+    try {
+      this._exercises = await dbGetAllExercises();
+    } catch { /* on garde la liste chargée au démarrage */ }
+    if (!this._session) return;
 
-    const onClick = (e) => {
-      const target = e.target.closest('[data-action]');
-      if (!target) return;
-      if (target.dataset.action === 'close-picker') {
-        closeModal();
-        return;
-      }
-      if (target.dataset.action === 'pick-exercise') {
-        const exId = target.dataset.id;
-        if (isReplace) {
-          this._replaceExercise(replaceExIdx, exId);
+    openExercisePicker({
+      // Tous les exercices sont passés : le sélecteur écarte lui-même les
+      // archivés (includeArchived vaut false par défaut).
+      exercises: this._exercises,
+      title: replaceEx ? t('session.replace_exercise') : t('workout.choose_exercise'),
+      onPick: (exercise) => {
+        if (!this._session) return;
+        if (replaceEx) {
+          this._replaceExercise(replaceEx, exercise);
           return;
         }
         this._session.exercises.push({
-          exerciseId: exId,
+          exerciseId: exercise.id,
+          exerciseName: exercise.name,
           sets: [{ type: 'normal', weight: 0, reps: 0, completed: false, isPR: false }],
           note: '',
         });
         this._saveDraft();
-        closeModal();
         this._render(); // Full re-render to include new exercise
-      }
-    };
-
-    // Recherche : re-render complet du picker puis restauration du focus/curseur
-    const onInput = (e) => {
-      if (e.target.id !== 'session-picker-search') return;
-      search = e.target.value.trim();
-      renderPicker();
-      // Re-focus and restore cursor position to prevent jarring jump
-      const inp = document.getElementById('session-picker-search');
-      if (inp) {
-        inp.focus();
-        inp.setSelectionRange(inp.value.length, inp.value.length);
-      }
-    };
-
-    const renderPicker = () => {
-      let exercises = [...this._exercises];
-      if (search) {
-        const q = normalize(search);
-        exercises = exercises.filter(ex =>
-          normalize(ex.name).includes(q)
-        );
-      } else {
-        exercises.sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
-      }
-
-      const items = exercises.map(ex => {
-        const color   = colorForId(ex.id);
-        const initial = ex.name.trim().charAt(0).toUpperCase();
-        const muscle  = ex.muscleGroup ? t(`muscle.${ex.muscleGroup}`) : '';
-        return `
-          <div class="exercise-item" data-action="pick-exercise" data-id="${ex.id}">
-            <div class="exercise-item__icon" style="background:${color}22;color:${color};">${initial}</div>
-            <div class="exercise-item__body">
-              <div class="exercise-item__name">${escapeHtml(ex.name)}</div>
-              <div class="exercise-item__meta">${muscle}</div>
-            </div>
-          </div>`;
-      }).join('');
-
-      openModal(`
-        <div class="picker-fullscreen">
-          <div class="picker-fullscreen__header">
-            <button class="btn btn--icon" data-action="close-picker"><i class="fa-solid fa-xmark"></i></button>
-            <span class="picker-fullscreen__title">${isReplace ? t('session.replace_exercise') : t('workout.choose_exercise')}</span>
-          </div>
-          <div class="picker-fullscreen__search">
-            <i class="fa-solid fa-magnifying-glass picker-fullscreen__search-icon"></i>
-            <input class="picker-fullscreen__search-input" id="session-picker-search"
-              type="search" placeholder="${t('exercises.search_ph')}"
-              value="${escapeHtml(search)}" autocomplete="off" autocorrect="off">
-          </div>
-          <div class="picker-fullscreen__list exercises-list">
-            <div class="exercises-group"><div class="exercises-group__items">${items}</div></div>
-          </div>
-        </div>`, {
-        // Picker plein écran : pas de fermeture au clic backdrop (comportement
-        // historique — fermeture via le bouton ✗ ou Escape)
-        dismissible: false,
-        onClick,
-        onInput,
-      });
-    };
-
-    renderPicker();
-    setTimeout(() => document.getElementById('session-picker-search')?.focus(), 50);
+        document.getElementById(`session-ex-${this._session.exercises.length - 1}`)
+          ?.scrollIntoView({ block: 'nearest' });
+      },
+    });
   }
 
   /**
-   * Remplace l'exercice à `exIdx` par `newExerciseId` en conservant toutes
-   * ses séries (poids, réps, types, coches). L'objet exercice est muté EN
-   * PLACE : son tableau `sets` garde son identité, donc les références du
-   * minuteur de repos (_restEx/_restSet) restent valides.
+   * Remplace l'exercice du bloc `ex` par `exercise` en conservant toutes ses
+   * séries (poids, réps, types, coches). Le bloc est muté EN PLACE : son
+   * tableau `sets` garde son identité, donc les références du minuteur de
+   * repos (_restEx/_restSet) restent valides.
    */
-  async _replaceExercise(exIdx, newExerciseId) {
-    const ex = this._session?.exercises[exIdx];
-    if (!ex || ex.exerciseId === newExerciseId) {
-      closeModal();
-      return;
-    }
+  async _replaceExercise(ex, exercise) {
+    if (!this._session || !this._session.exercises.includes(ex)) return;
+    if (ex.exerciseId === exercise.id) return;
 
-    const oldId = ex.exerciseId;
-    ex.exerciseId = newExerciseId;
+    ex.exerciseId   = exercise.id;
+    ex.exerciseName = exercise.name;
 
-    // PR de l'ancien exercice : il perd la contribution de ces séries.
-    this._recomputeExercisePR(oldId);
-
-    // PR du nouveau : réévalue les drapeaux isPR des séries conservées contre
-    // l'historique du nouvel exercice (+ ses autres occurrences dans la séance).
-    let best = this._basePRHistory[newExerciseId] || 0;
-    for (const other of this._session.exercises) {
-      if (other === ex || other.exerciseId !== newExerciseId) continue;
-      for (const s of other.sets) {
-        if (s.completed && s.type !== 'timer') {
-          best = Math.max(best, estimate1RM(s.weight, s.reps));
-        }
-      }
-    }
-    for (const s of ex.sets) {
-      if (s.type === 'timer') continue;
-      if (s.completed) {
-        const e1rm = estimate1RM(s.weight, s.reps);
-        s.isPR = e1rm > best;
-        if (e1rm > best) best = e1rm;
-      } else {
-        s.isPR = false;
-      }
-    }
-    if (best > 0) this._prHistory[newExerciseId] = best;
-    else delete this._prHistory[newExerciseId];
-
+    // Records : les séries conservées sont réévaluées contre l'historique du
+    // nouvel exercice, et l'ancien perd leur contribution.
+    this._refreshRecords();
     this._saveDraft();
-    closeModal();
     this._render();
 
     // Colonne « précédent » du nouvel exercice — rechargée en arrière-plan,
-    // puis re-render ciblé du bloc. Non bloquant si la lecture échoue.
+    // puis re-render ciblé des séries. Non bloquant si la lecture échoue.
     try {
       const sessions = await dbGetAllSessions();
+      const exIdx = this._session ? this._session.exercises.indexOf(ex) : -1;
+      if (exIdx === -1) return;
       const prevMode = this._settings?.previousSets || 'same_routine';
       this._computePrevSets(sessions, this._session.routineId, prevMode);
-      this._reRenderExerciseBlock(exIdx);
+      this._reRenderSetsSection(exIdx);
     } catch { /* la colonne précédent restera vide pour ce bloc */ }
   }
 
@@ -1597,8 +1662,7 @@ export default class SessionOverlay {
     this._session   = null;
     this._finishing = false;
     this._prevSets  = {};
-    this._prHistory = {};
-    this._basePRHistory = {};
+    this._bestBefore = new Map();
     this._bar.classList.add('hidden');
     this._hide();
   }
@@ -1607,121 +1671,224 @@ export default class SessionOverlay {
   // Finish session
   // ---------------------------------------------------------------------------
 
+  /**
+   * Bouton « Terminer ». Rien n'est arrêté ni modifié tant que l'utilisateur
+   * n'a pas confirmé : chaque dialogue permet de renoncer et de reprendre la
+   * séance telle quelle (chrono, minuteurs, séries).
+   *
+   *  - aucune série cochée : rien à enregistrer → abandonner ou continuer ;
+   *  - séries non cochées (les lignes de minuteur n'en sont pas) et réglage
+   *    manageIncompleteSets = 'ask' : choix explicite conserver / retirer ;
+   *  - sinon : simple confirmation, qui annonce ce que le réglage 'keep' ou
+   *    'delete' fera des séries non cochées.
+   */
   async _finishSession() {
-    // Garde de réentrance : évite le double-comptage (usageCount,
-    // totalWorkouts) sur double-clic pendant les await.
+    // Garde de réentrance : un second appui pendant les questions ou
+    // l'écriture ne doit pas enregistrer la séance deux fois.
     if (this._finishing || !this._session) return;
     this._finishing = true;
-
-    this._stopTimer();
-    this._stopRestTimerImmediate();
-    this._stopGlobalTimer();
-
-    // Réglage manageIncompleteSets : ask / keep / delete (cf. profil.js)
-    const incompleteMode = this._settings.manageIncompleteSets || 'ask';
-    const hasIncomplete  = this._session.exercises.some(ex => ex.sets.some(s => !s.completed));
-    let discardIncomplete = false;
-    if (hasIncomplete) {
-      if (incompleteMode === 'delete') {
-        discardIncomplete = true;
-      } else if (incompleteMode === 'ask') {
-        // confirm natif : OK = conserver, Annuler = retirer
-        discardIncomplete = !window.confirm(t('session.incomplete_sets_prompt'));
-      }
-      // 'keep' → comportement actuel (on garde tout)
-    }
-    if (discardIncomplete) {
-      for (const ex of this._session.exercises) {
-        ex.sets = ex.sets.filter(s => s.completed);
-      }
-    }
-
-    const endTime  = Date.now();
-    const duration = Math.floor((endTime - this._session.startTime) / 1000);
-
-    let totalVolume  = 0;
-    let prCount      = 0;
-    const finalExercises = [];
-
-    for (const ex of this._session.exercises) {
-      let bestSet = null;
-      let best1RM = 0;
-
-      for (const set of ex.sets) {
-        if (set.completed) {
-          if (set.weight > 0 && set.reps > 0) {
-            totalVolume += set.weight * set.reps;
-            const e1rm = estimate1RM(set.weight, set.reps);
-            if (e1rm > best1RM) {
-              best1RM = e1rm;
-              bestSet = {
-                weight:       set.weight,
-                reps:         set.reps,
-                estimated1RM: e1rm,
-              };
-            }
-          }
-          if (set.isPR) prCount++;
+    try {
+      const session = this._session;
+      let done = 0;
+      let pending = 0;
+      for (const ex of session.exercises) {
+        for (const set of ex.sets) {
+          if (set.type === 'timer') continue;
+          if (set.completed) done++;
+          else pending++;
         }
       }
 
-      const exercise = this._getExercise(ex.exerciseId);
-      finalExercises.push({
+      if (done === 0) {
+        const abandon = await confirmDialog({
+          title: t('session.finish_empty_title'),
+          message: t('session.finish_empty_message'),
+          confirmLabel: t('session.finish_empty_abandon'),
+          cancelLabel: t('session.finish_resume'),
+          danger: true,
+        });
+        if (abandon && this._session === session) this._cancelSession();
+        return;
+      }
+
+      // Réglage lu au moment de la question (il a pu changer pendant la séance)
+      const mode = this._settings.manageIncompleteSets || 'ask';
+      let discardIncomplete = false;
+
+      if (pending > 0 && mode === 'ask') {
+        const choice = await choiceDialog({
+          title: t('session.finish_title'),
+          message: tn('session.finish_incomplete', pending),
+          choices: [
+            { value: 'keep',   label: t('session.finish_keep'),   icon: 'fa-solid fa-check' },
+            { value: 'remove', label: t('session.finish_remove'), icon: 'fa-solid fa-trash', danger: true },
+          ],
+          cancelLabel: t('session.finish_resume'),
+        });
+        if (!choice) return;
+        discardIncomplete = choice === 'remove';
+      } else {
+        discardIncomplete = pending > 0 && mode === 'delete';
+        const ok = await confirmDialog({
+          title: t('session.finish_title'),
+          message: pending > 0
+            ? tn(discardIncomplete ? 'session.finish_will_remove' : 'session.finish_will_keep', pending)
+            : undefined,
+          confirmLabel: t('session.finish_confirm'),
+          cancelLabel: t('session.finish_resume'),
+        });
+        if (!ok) return;
+      }
+
+      if (this._session !== session) return;
+      await this._saveAndClose(discardIncomplete);
+    } finally {
+      this._finishing = false;
+    }
+  }
+
+  /**
+   * Retire d'une liste de séries celles qui ne sont pas cochées. Une ligne de
+   * minuteur n'est gardée que si elle suit encore une vraie série : sans cela
+   * il resterait des minuteurs orphelins à la place des séries retirées.
+   */
+  _withoutIncomplete(sets) {
+    const kept = [];
+    for (const set of sets) {
+      if (set.type === 'timer') {
+        const prev = kept[kept.length - 1];
+        if (prev && prev.type !== 'timer') kept.push(set);
+      } else if (set.completed) {
+        kept.push(set);
+      }
+    }
+    return kept;
+  }
+
+  /**
+   * Construit l'enregistrement de la séance SANS toucher à la séance en
+   * cours (copies) : si l'écriture échoue, tout est encore là.
+   * Valeurs dérivées (isPR, bestSet, totalVolume, prCount) : règle de stats.js.
+   */
+  _buildRecord(session, discardIncomplete) {
+    const endTime   = Date.now();
+    const exercises = [];
+
+    for (const ex of session.exercises) {
+      let sets = ex.sets.map(set => ({ ...set }));
+      if (discardIncomplete) {
+        sets = this._withoutIncomplete(sets);
+        if (sets.length === 0) continue; // bloc dont rien n'a été fait
+      }
+      exercises.push({
         exerciseId:   ex.exerciseId,
-        exerciseName: exercise ? exercise.name : '?',
-        sets:         ex.sets,
+        exerciseName: this._getExercise(ex.exerciseId)?.name ?? ex.exerciseName ?? '?',
+        sets,
         note:         ex.note || '',
-        bestSet,
+        bestSet:      computeBestSet(sets),
       });
-
-      // Increment usageCount — uniquement si au moins une vraie série complétée
-      const hasCompletedSet = ex.sets.some(s => s.completed && s.type !== 'timer');
-      if (exercise && hasCompletedSet) {
-        exercise.usageCount = (exercise.usageCount || 0) + 1;
-        await dbPutExercise(exercise).catch(() => {});
-      }
     }
 
-    // Build final session record
-    const sessionRecord = {
-      ...this._session,
+    const record = {
+      ...session,
       endTime,
-      duration,
-      totalVolume: Math.round(totalVolume * 10) / 10,
-      prCount,
-      exercises:  finalExercises,
-      createdAt:  Date.now(),
+      duration:    Math.floor((endTime - session.startTime) / 1000),
+      totalVolume: 0,
+      prCount:     0,
+      exercises,
+      createdAt:   Date.now(),
     };
+    // deriveSession renvoie null si l'enregistrement est déjà juste
+    return deriveSession(record, new Map(this._bestBefore)) ?? record;
+  }
 
-    // Persist session
-    await dbPutSession(sessionRecord).catch(() => {});
+  /**
+   * Écrit la séance, les compteurs d'utilisation des exercices pratiqués et le
+   * `lastUsedAt` de la routine dans UNE transaction : tout est écrit, ou rien.
+   * @returns {Promise<void>} rejetée si la transaction n'aboutit pas
+   */
+  _writeRecord(record) {
+    // Une fois par séance et par exercice, même s'il occupe deux blocs
+    const practised = new Set(
+      record.exercises.filter(ex => hasCompletedSet(ex.sets)).map(ex => ex.exerciseId)
+    );
 
-    // Update routine lastUsedAt
-    if (this._session.routineId) {
-      const routines = await dbGetAllRoutines().catch(() => []);
-      const routine  = routines.find(r => r.id === this._session.routineId);
-      if (routine) {
-        routine.lastUsedAt = endTime;
-        await dbPutRoutine(routine).catch(() => {});
+    return dbTransaction(['sessions', 'exercises', 'routines'], 'readwrite', (tx) => {
+      tx.objectStore('sessions').put(record);
+
+      // Compteurs relus DANS la transaction : la liste en mémoire date du
+      // début de la séance.
+      const exerciseStore = tx.objectStore('exercises');
+      for (const id of practised) {
+        const req = exerciseStore.get(id);
+        req.onsuccess = () => {
+          const exercise = req.result;
+          if (exercise) exerciseStore.put({ ...exercise, usageCount: (exercise.usageCount || 0) + 1 });
+        };
       }
+
+      if (record.routineId) {
+        const routineStore = tx.objectStore('routines');
+        const req = routineStore.get(record.routineId);
+        req.onsuccess = () => {
+          if (req.result) routineStore.put({ ...req.result, lastUsedAt: record.endTime });
+        };
+      }
+    });
+  }
+
+  /**
+   * Enregistre la séance puis ferme l'écran. Le brouillon n'est effacé et la
+   * séance arrêtée QU'APRÈS le succès de l'écriture : en cas d'échec (quota,
+   * base indisponible) on le dit, la séance reste ouverte et intacte, et l'on
+   * peut réessayer tout de suite ou plus tard.
+   */
+  async _saveAndClose(discardIncomplete) {
+    const session = this._session;
+    // Une saisie attendait la sauvegarde différée : le brouillon est mis à
+    // jour avant la tentative, c'est la copie de secours.
+    this._saveDraft();
+
+    let record = null;
+    this._saving = true;
+    try {
+      for (;;) {
+        try {
+          // Historique relu : une séance supprimée ou modifiée dans
+          // l'historique pendant celle-ci a pu déplacer des records.
+          this._computePRHistory(await dbGetAllSessions());
+          record = this._buildRecord(session, discardIncomplete);
+          await this._writeRecord(record);
+          break;
+        } catch (err) {
+          console.error('[Session] Enregistrement de la séance impossible :', err);
+          const retry = await confirmDialog({
+            title: t('session.save_error_title'),
+            message: t('session.save_error_message'),
+            confirmLabel: t('session.save_retry'),
+            cancelLabel: t('session.finish_resume'),
+          });
+          if (!retry || this._session !== session) return;
+        }
+      }
+    } finally {
+      this._saving = false;
     }
 
-    // Update profile totalWorkouts
-    const profile = await dbGetProfile().catch(() => null);
-    if (profile) {
-      profile.totalWorkouts = (profile.totalWorkouts || 0) + 1;
-      await dbSaveProfile(profile).catch(() => {});
-    }
-
-    // La séance est sauvegardée : le brouillon n'a plus lieu d'être
+    // La séance est en base : on peut tout arrêter et effacer le brouillon.
+    this._stopTimer();
+    this._stopRestTimerImmediate();
+    this._stopGlobalTimer();
     this._clearDraft();
     this._releaseWakeLock();
-
+    this._session    = null;
+    this._prevSets   = {};
+    this._bestBefore = new Map();
     setState('activeSession', null);
     this._bar.classList.add('hidden');
 
-    // Show summary modal
-    this._showSummary(sessionRecord);
+    // Résumé par-dessus l'écran de séance, qui se referme avec lui
+    this._showSummary(record);
   }
 
   // ---------------------------------------------------------------------------
@@ -1730,22 +1897,22 @@ export default class SessionOverlay {
 
   _showSummary(session) {
     const durationStr = formatDuration(session.duration);
-    const volumeStr   = `${session.totalVolume.toLocaleString('fr-FR')} kg`;
+    const volumeStr   = `${formatNumber(session.totalVolume)} kg`;
 
     const exerciseRows = session.exercises
-      .filter(ex => ex.sets.some(s => s.completed))
+      .filter(ex => hasCompletedSet(ex.sets))
       .map(ex => {
         const color   = colorForId(ex.exerciseId);
         const initial = ex.exerciseName.trim().charAt(0).toUpperCase();
         const best    = ex.bestSet
-          ? `${t('session.best_set')} : ${ex.bestSet.weight}kg × ${ex.bestSet.reps}`
+          ? `${t('session.best_set')} : ${formatNumber(ex.bestSet.weight)} kg × ${formatNumber(ex.bestSet.reps)}`
           : t('session.no_sets');
         return `
           <div class="session-summary__ex-item">
-            <div class="session-summary__ex-icon" style="background:${color}22;color:${color};">${initial}</div>
+            <div class="session-summary__ex-icon" style="background:${color}22;color:${color};">${escapeHtml(initial)}</div>
             <div>
               <div class="session-summary__ex-name">${escapeHtml(ex.exerciseName)}</div>
-              <div class="session-summary__ex-best">${best}</div>
+              <div class="session-summary__ex-best">${escapeHtml(best)}</div>
             </div>
           </div>`;
       }).join('');
@@ -1767,29 +1934,27 @@ export default class SessionOverlay {
           </div>
           <div>
             <span class="session-summary__stat-label">${t('session.summary_prs')}</span>
-            <span class="session-summary__stat-value">${session.prCount > 0 ? session.prCount + ' 🏆' : '0'}</span>
+            <span class="session-summary__stat-value">${session.prCount > 0 ? formatNumber(session.prCount) + ' 🏆' : '0'}</span>
           </div>
         </div>
         <div class="session-summary__exercises">
-          ${exerciseRows || `<p style="color:var(--text-secondary);font-size:var(--text-sm);">${t('session.no_sets')}</p>`}
+          ${exerciseRows || `<p class="session-summary__empty">${t('session.no_sets')}</p>`}
         </div>
         <div class="session-summary__footer">
-          <button class="session-summary__close-btn" data-action="close-summary">
+          <button type="button" class="session-summary__close-btn" data-action="close-summary">
             ${t('action.done')}
           </button>
         </div>
       </div>`, {
-      // Fermeture (bouton Terminé ou backdrop) → nettoyage de la séance,
-      // garanti une seule fois par le composant.
+      // Fermeture (bouton Terminé, fond, Échap ou « retour ») : l'écran de
+      // séance resté derrière le résumé se referme, une seule fois.
       onClose: () => {
-        this._hide();
-        // Clean up session state
-        this._session   = null;
-        this._finishing = false;
-        this._prevSets  = {};
-        this._prHistory = {};
-        this._basePRHistory = {};
-        this._elapsed   = 0;
+        // Garde : une nouvelle séance démarrée pendant le résumé ne doit pas
+        // être masquée par la fermeture de celui-ci.
+        if (!this._session) {
+          this._hide();
+          this._elapsed = 0;
+        }
         // Notify pages so they can refresh their data
         document.dispatchEvent(new CustomEvent('session-complete', { bubbles: true }));
       },
@@ -1915,12 +2080,15 @@ export default class SessionOverlay {
       const from = this._reorderStartIdx;
       const to   = this._reorderTargetIdx;
       this._reorderDragging = null;
-      if (from !== to) {
+      this._reorderLayer?.release();
+      this._reorderLayer = null;
+      if (from !== to && this._session?.exercises[from]) {
         const [moved] = this._session.exercises.splice(from, 1);
         this._session.exercises.splice(to, 0, moved);
-        this._saveDraft();
+        this._afterReorder();
+      } else if (this._session) {
+        this._render();
       }
-      this._render();
       return;
     }
 
@@ -1954,9 +2122,7 @@ export default class SessionOverlay {
 
     // Reorder: touch cancelled → discard order change and return to normal view
     if (this._reorderActive) {
-      this._reorderActive   = false;
-      this._reorderDragging = null;
-      this._render();
+      this._cancelReorder();
       return;
     }
 
@@ -1975,59 +2141,44 @@ export default class SessionOverlay {
     this._openSwipeRow = null;
   }
 
-  _showDeleteConfirmation(exIdx, si) {
-    document.getElementById('session-delete-confirm')?.remove();
-    const el = document.createElement('div');
-    el.id             = 'session-delete-confirm';
-    el.className      = 'delete-confirm-backdrop';
-    el.dataset.action = 'cancel-delete'; // tap backdrop = annuler
-    el.innerHTML = `
-      <div class="delete-confirm__dialog">
-        <p class="delete-confirm__text">Supprimer la série&nbsp;?</p>
-        <div class="delete-confirm__actions">
-          <button class="delete-confirm__btn delete-confirm__btn--cancel"
-                  data-action="cancel-delete">ANNULER</button>
-          <button class="delete-confirm__btn delete-confirm__btn--confirm"
-                  data-action="confirm-delete"
-                  data-ex-idx="${exIdx}" data-si="${si}">SUPPRIMER</button>
-        </div>
-      </div>`;
-    this._overlay.appendChild(el);
-  }
-
   // ---------------------------------------------------------------------------
   // Reorder mode — long press on exercise name → drag-to-sort
+  // (chemin visible équivalent : « Monter » / « Descendre » du menu de l'exercice)
   // ---------------------------------------------------------------------------
 
   _showReorderMode(lpExIdx) {
+    if (!this._session || !this._session.exercises[lpExIdx]) return;
     navigator.vibrate?.(50);
     const itemsHtml = this._session.exercises.map((ex, i) => {
-      const exercise = this._getExercise(ex.exerciseId);
-      const name     = exercise ? exercise.name : (ex.exerciseName || '?');
+      const name     = this._exerciseLabel(ex);
       const color    = colorForId(ex.exerciseId);
       const initial  = name.trim().charAt(0).toUpperCase();
       return `
         <div class="session-reorder__item" data-ex-idx="${i}">
-          <div class="session-exercise__icon" style="background:${color}22;color:${color};">${initial}</div>
+          <div class="session-exercise__icon" style="background:${color}22;color:${color};">${escapeHtml(initial)}</div>
           <span class="session-reorder__name">${escapeHtml(name)}</span>
-          <i class="fa-solid fa-grip-lines session-reorder__grip"></i>
+          <i class="fa-solid fa-grip-lines session-reorder__grip" aria-hidden="true"></i>
         </div>`;
     }).join('');
 
-    this._overlay.innerHTML = `
-      <div class="session">
-        <div class="session__header">
-          <button class="btn btn--icon session__btn-minimize" data-action="minimize" aria-label="Réduire">
-            <i class="fa-solid fa-chevron-down"></i>
-          </button>
-          <button class="session__btn-timer${this._globalInterval ? ' session__btn-timer--running' : ''}" data-action="open-timer-modal" aria-label="Minuteur de repos">
-            <i class="fa-regular fa-stopwatch fa-lg"></i>${this._globalInterval ? ` ${this._formatRestTime(this._globalRemaining)}` : ''}
-          </button>
-          <span class="session__timer" id="session-timer">${this._formatElapsed(this._elapsed)}</span>
-          <button class="session__btn-finish" data-action="finish">${t('session.finish')}</button>
-        </div>
-        <div class="session-reorder" id="session-reorder">${itemsHtml}</div>
-      </div>`;
+    // Le contenu de la séance est MASQUÉ, pas détruit : le navigateur envoie la
+    // suite du geste (touchmove, touchend) à l'élément sur lequel le doigt
+    // s'est posé. S'il est retiré du document, ces événements ne remontent
+    // plus jusqu'à l'overlay : la liste ne suivait pas le doigt et le mode
+    // restait affiché jusqu'à l'appui suivant.
+    const sessionEl = this._overlay.querySelector('.session');
+    if (!sessionEl) return;
+    document.getElementById('session-reorder')?.remove();
+    sessionEl.classList.add('session--reordering');
+    sessionEl.insertAdjacentHTML('beforeend',
+      `<div class="session-reorder" id="session-reorder">${itemsHtml}</div>`);
+
+    // « Retour » pendant le déplacement : on quitte le mode sans rien changer.
+    this._reorderLayer?.release();
+    this._reorderLayer = openLayer(() => {
+      this._reorderLayer = null;
+      this._cancelReorder();
+    });
 
     // Immediately start dragging the long-pressed exercise — drag follows finger
     // until touchend/touchcancel, at which point the order is committed and
@@ -2052,7 +2203,22 @@ export default class SessionOverlay {
     item.classList.add('session-reorder__item--dragging');
   }
 
-  // Timer modal — modale plein écran (image 7 : choix durée / image 8 : décompte)
+  /**
+   * Quitte le mode réordonnancement sans changer l'ordre (bouton retour,
+   * geste interrompu, écran réduit) et réaffiche la séance. Sans effet si le
+   * mode n'est pas actif.
+   */
+  _cancelReorder() {
+    const wasActive = this._reorderActive || !!this._reorderLayer;
+    this._reorderActive   = false;
+    this._reorderDragging = null;
+    this._reorderLayer?.release();
+    this._reorderLayer = null;
+    if (wasActive && this._session) this._render();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Timer modal — fenêtre du minuteur (choix d'une durée, puis décompte)
   // Entièrement indépendant du timer inline (_restInterval).
   // ---------------------------------------------------------------------------
 
@@ -2086,7 +2252,7 @@ export default class SessionOverlay {
     this._globalEndsAt    = 0;
     this._nativeCancel(NATIVE_NOTIF_GLOBAL);
     this._saveTimers();
-    document.getElementById('session-timer-modal')?.remove();
+    this._closeTimerModal();
     this._updateTimerBtn();
   }
 
@@ -2110,7 +2276,7 @@ export default class SessionOverlay {
         this._globalRemaining = 0;
         this._globalTotal     = 0;
         this._globalEndsAt    = 0;
-        document.getElementById('session-timer-modal')?.remove();
+        this._closeTimerModal();
         this._updateTimerBtn();
       }, 2500);
       return;
@@ -2124,10 +2290,10 @@ export default class SessionOverlay {
     if (!btn) return;
     if (this._globalInterval || this._globalRemaining > 0) {
       btn.className = 'session__btn-timer session__btn-timer--running';
-      btn.innerHTML = `<i class="fa-regular fa-stopwatch fa-lg"></i> ${this._formatRestTime(this._globalRemaining)}`;
+      btn.innerHTML = `<i class="fa-regular fa-stopwatch fa-lg" aria-hidden="true"></i> ${this._formatRestTime(this._globalRemaining)}`;
     } else {
       btn.className = 'session__btn-timer';
-      btn.innerHTML = `<i class="fa-regular fa-stopwatch fa-lg"></i>`;
+      btn.innerHTML = `<i class="fa-regular fa-stopwatch fa-lg" aria-hidden="true"></i>`;
     }
     this._updateBarCountdown();
   }
@@ -2138,8 +2304,45 @@ export default class SessionOverlay {
     const modal = document.createElement('div');
     modal.id        = 'session-timer-modal';
     modal.className = 'timer-modal';
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-label', t('timer.title'));
     modal.innerHTML = isRunning ? this._buildTimerModalRunning() : this._buildTimerModalIdle();
+    // L'overlay est le conteneur qui défile : la fenêtre (position absolue)
+    // est posée à la hauteur de défilement courante, et le défilement est
+    // bloqué tant qu'elle est ouverte — sinon elle s'ouvrirait hors de vue
+    // dès que la séance a été déroulée vers le bas.
+    modal.style.top = `${this._overlay.scrollTop}px`;
+    this._overlay.classList.add('session-overlay--timer-open');
     this._overlay.appendChild(modal);
+    this._syncTimerLayer();
+  }
+
+  /**
+   * Bouton retour : la fenêtre du minuteur est une couche tant qu'elle est
+   * visible (écran de séance agrandi). Écran réduit, elle reste dans
+   * l'overlay masqué sans couche ; _show() la lui rend.
+   */
+  _syncTimerLayer() {
+    if (this._timerLayer?.isOpen) return;
+    if (!this._session || this._minimized) return;
+    if (!document.getElementById('session-timer-modal')) return;
+    this._timerLayer = openLayer(() => {
+      this._timerLayer = null;
+      this._closeTimerModal();
+    });
+  }
+
+  /** Ferme la fenêtre du minuteur (✕, retour, fin du décompte, « Ignorer »). */
+  _closeTimerModal() {
+    const modal = document.getElementById('session-timer-modal');
+    this._timerLayer?.release();
+    this._timerLayer = null;
+    this._overlay.classList.remove('session-overlay--timer-open');
+    if (!modal) return;
+    modal.remove();
+    // Le brouillon des minuteurs retient si la fenêtre est ouverte
+    this._saveTimers();
   }
 
   /**
@@ -2271,26 +2474,181 @@ export default class SessionOverlay {
     }
   }
 
-  _buildTimerModalIdle() {
+  /** Durées personnalisées enregistrées (secondes), valides, sans doublon, triées. */
+  _customDurations() {
+    const list = this._settings.restTimer?.customDurations;
+    if (!Array.isArray(list)) return []; // champ absent des profils d'avant ce réglage
+    const valid = list
+      .map(v => Math.round(Number(v)))
+      .filter(v => v >= TIMER_MIN_SECONDS && v <= TIMER_MAX_SECONDS);
+    return [...new Set(valid)].sort((a, b) => a - b).slice(0, TIMER_CUSTOM_MAX);
+  }
+
+  /**
+   * Durées proposées : le repos par défaut du profil, les durées courantes,
+   * puis les durées personnalisées (chacune supprimable).
+   */
+  _buildTimerDurations() {
+    const def     = this._restDuration;
+    const presets = TIMER_PRESETS.filter(s => s !== def);
+    const custom  = this._customDurations();
+
+    const chip = (secs, extraClass = '') => `
+      <button type="button" class="timer-modal__preset${extraClass}" data-action="timer-preset" data-seconds="${secs}">
+        ${this._formatRestTime(secs)}
+      </button>`;
+
+    const customHtml = custom.length === 0
+      ? `<p class="timer-modal__empty">${escapeHtml(t('timer.custom_empty'))}</p>`
+      : `<div class="timer-modal__grid">${custom.map(secs => `
+          <div class="timer-modal__custom">
+            ${chip(secs)}
+            <button type="button" class="timer-modal__custom-remove" data-action="timer-custom-remove" data-seconds="${secs}"
+                    aria-label="${escapeHtml(t('timer.custom_remove_aria', { d: this._formatRestTime(secs) }))}">
+              <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
+          </div>`).join('')}</div>`;
+
+    return `
+      <h3 class="timer-modal__label">${escapeHtml(t('timer.default_label'))}</h3>
+      <div class="timer-modal__grid">${chip(def, ' timer-modal__preset--default')}</div>
+      <h3 class="timer-modal__label">${escapeHtml(t('timer.presets_label'))}</h3>
+      <div class="timer-modal__grid">${presets.map(secs => chip(secs)).join('')}</div>
+      <h3 class="timer-modal__label">${escapeHtml(t('timer.custom_label'))}</h3>
+      ${customHtml}`;
+  }
+
+  /** Case « enregistrer cette durée », ou la raison pour laquelle on ne peut plus. */
+  _buildTimerSaveRow() {
+    if (this._customDurations().length >= TIMER_CUSTOM_MAX) {
+      return `<p class="timer-modal__note">${escapeHtml(t('timer.custom_full', { n: TIMER_CUSTOM_MAX }))}</p>`;
+    }
+    return `
+      <label class="timer-modal__save">
+        <input type="checkbox" id="timer-custom-save" checked>
+        <span>${escapeHtml(t('timer.custom_save'))}</span>
+      </label>`;
+  }
+
+  _buildTimerModalHeader() {
     return `
       <div class="timer-modal__header">
-        <button class="timer-modal__close" data-action="timer-modal-close"><i class="fa-solid fa-xmark"></i></button>
-        <span class="timer-modal__title">Minuteur de repos</span>
-        <i class="fa-regular fa-circle-question timer-modal__help"></i>
-      </div>
-      <p class="timer-modal__hint">Choisissez l'une des durées ci-dessous ou définissez votre propre durée. Les durées personnalisées sont enregistrées pour la prochaine fois.</p>
-      <div class="timer-modal__ring-wrap">
-        <svg class="timer-modal__svg" viewBox="0 0 220 220">
-          <circle class="timer-modal__track" cx="110" cy="110" r="100"/>
-        </svg>
-        <div class="timer-modal__presets">
-          <button class="timer-modal__preset" data-action="timer-preset" data-seconds="60">1:00</button>
-          <button class="timer-modal__preset" data-action="timer-preset" data-seconds="120">2:00</button>
-          <button class="timer-modal__preset" data-action="timer-preset" data-seconds="180">3:00</button>
-          <button class="timer-modal__preset" data-action="timer-preset" data-seconds="240">4:00</button>
+        <button type="button" class="timer-modal__close" data-action="timer-modal-close" aria-label="${escapeHtml(t('action.close'))}">
+          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+        </button>
+        <h2 class="timer-modal__title">${escapeHtml(t('timer.title'))}</h2>
+      </div>`;
+  }
+
+  _buildTimerModalIdle() {
+    return `
+      ${this._buildTimerModalHeader()}
+      <div class="timer-modal__body">
+        <p class="timer-modal__hint">${escapeHtml(t('timer.hint_idle'))}</p>
+        <div data-role="timer-durations">${this._buildTimerDurations()}</div>
+        <h3 class="timer-modal__label">${escapeHtml(t('timer.custom_new'))}</h3>
+        <div class="timer-modal__form" data-role="timer-custom-form">
+          <div class="timer-modal__fields">
+            <label class="timer-modal__field">
+              <input class="timer-modal__input" id="timer-custom-min" type="number" min="0" max="60" step="1"
+                     inputmode="numeric" placeholder="0" aria-label="${escapeHtml(t('timer.minutes_aria'))}">
+              <span class="timer-modal__unit">${escapeHtml(t('timer.minutes'))}</span>
+            </label>
+            <label class="timer-modal__field">
+              <input class="timer-modal__input" id="timer-custom-sec" type="number" min="0" max="59" step="1"
+                     inputmode="numeric" placeholder="0" aria-label="${escapeHtml(t('timer.seconds_aria'))}">
+              <span class="timer-modal__unit">${escapeHtml(t('timer.seconds'))}</span>
+            </label>
+            <button type="button" class="timer-modal__custom-start" data-action="timer-custom-start">
+              ${escapeHtml(t('timer.start'))}
+            </button>
+          </div>
+          <p class="timer-modal__error" id="timer-custom-error" role="alert" hidden></p>
+          <div data-role="timer-save-row">${this._buildTimerSaveRow()}</div>
         </div>
-      </div>
-      <button class="timer-modal__custom-btn" data-action="timer-custom">CRÉER UN MINUTEUR PERSONNALISÉ</button>`;
+      </div>`;
+  }
+
+  /**
+   * Met à jour les durées proposées dans la fenêtre ouverte (réglage modifié,
+   * durée enregistrée ou supprimée) sans toucher aux champs en cours de saisie.
+   */
+  _refreshTimerDurations() {
+    const modal = document.getElementById('session-timer-modal');
+    const list  = modal?.querySelector('[data-role="timer-durations"]');
+    if (!list) return; // fenêtre fermée, ou décompte en cours
+    list.innerHTML = this._buildTimerDurations();
+    const saveRow = modal.querySelector('[data-role="timer-save-row"]');
+    if (saveRow) {
+      const wasChecked = modal.querySelector('#timer-custom-save')?.checked;
+      saveRow.innerHTML = this._buildTimerSaveRow();
+      const box = modal.querySelector('#timer-custom-save');
+      if (box && wasChecked === false) box.checked = false;
+    }
+  }
+
+  /** « Démarrer » du formulaire : durée saisie en minutes et secondes. */
+  _startCustomTimer() {
+    const modal = document.getElementById('session-timer-modal');
+    if (!modal) return;
+    const read = (id) => {
+      const raw = modal.querySelector(id)?.value ?? '';
+      if (raw.trim() === '') return 0;
+      const n = Number(raw);
+      return Number.isInteger(n) && n >= 0 ? n : NaN;
+    };
+    const minutes = read('#timer-custom-min');
+    const seconds = read('#timer-custom-sec');
+    const total   = minutes * 60 + seconds;
+
+    const errorEl = modal.querySelector('#timer-custom-error');
+    if (!(total >= TIMER_MIN_SECONDS && total <= TIMER_MAX_SECONDS) || seconds > 59) {
+      if (errorEl) {
+        errorEl.textContent = t('timer.custom_invalid', {
+          min: TIMER_MIN_SECONDS,
+          max: Math.round(TIMER_MAX_SECONDS / 60),
+        });
+        errorEl.hidden = false;
+      }
+      return;
+    }
+    if (errorEl) errorEl.hidden = true;
+
+    if (modal.querySelector('#timer-custom-save')?.checked) this._saveCustomDuration(total);
+    this._startGlobalTimer(total);
+    this._showTimerModal();
+  }
+
+  /**
+   * Enregistre une durée dans settings.restTimer.customDurations : pas de
+   * doublon (ni entre elles, ni avec les durées déjà proposées), nombre limité.
+   * L'écriture passe par dbUpdateProfile, qui relit le profil et prévient les
+   * écrans (profile-changed → _applyProfileChange → liste rafraîchie).
+   */
+  _saveCustomDuration(seconds) {
+    if (seconds === this._restDuration || TIMER_PRESETS.includes(seconds)) return;
+    if (this._customDurations().includes(seconds)) return;
+    dbUpdateProfile((profile) => {
+      const rest = profile.settings.restTimer = { ...(profile.settings.restTimer || {}) };
+      const list = Array.isArray(rest.customDurations) ? rest.customDurations.filter(v => v !== seconds) : [];
+      if (list.length >= TIMER_CUSTOM_MAX) return; // plein (modifié ailleurs entre-temps)
+      rest.customDurations = [...list, seconds].sort((a, b) => a - b);
+    }).catch((err) => {
+      console.warn('[Session] Durée personnalisée non enregistrée :', err);
+      showToast(t('timer.custom_save_error'), 'error');
+    });
+  }
+
+  /** Retire une durée personnalisée (bouton ✕ à côté d'elle). */
+  _removeCustomDuration(seconds) {
+    dbUpdateProfile((profile) => {
+      const rest = profile.settings.restTimer = { ...(profile.settings.restTimer || {}) };
+      rest.customDurations = (Array.isArray(rest.customDurations) ? rest.customDurations : [])
+        .filter(v => Math.round(Number(v)) !== seconds);
+    }).catch((err) => {
+      console.warn('[Session] Durée personnalisée non supprimée :', err);
+      showToast(t('timer.custom_save_error'), 'error');
+    });
   }
 
   _buildTimerModalRunning() {
@@ -2299,28 +2657,24 @@ export default class SessionOverlay {
       ? (circ * (1 - this._globalRemaining / this._globalTotal)).toFixed(1)
       : '0';
     return `
-      <div class="timer-modal__header">
-        <button class="timer-modal__close" data-action="timer-modal-close"><i class="fa-solid fa-xmark"></i></button>
-        <span class="timer-modal__title">Minuteur de repos</span>
-        <i class="fa-regular fa-circle-question timer-modal__help"></i>
-      </div>
-      <p class="timer-modal__hint">Ajustez la durée avec les boutons +/-.</p>
+      ${this._buildTimerModalHeader()}
+      <p class="timer-modal__hint">${escapeHtml(t('timer.hint_running'))}</p>
       <div class="timer-modal__ring-wrap">
-        <svg class="timer-modal__svg" viewBox="0 0 220 220">
+        <svg class="timer-modal__svg" viewBox="0 0 220 220" aria-hidden="true">
           <circle class="timer-modal__track" cx="110" cy="110" r="100"/>
           <circle class="timer-modal__progress" id="timer-modal-progress" cx="110" cy="110" r="100"
                   stroke-dasharray="${circ}" stroke-dashoffset="${offset}"
                   transform="rotate(-90 110 110)"/>
         </svg>
         <div class="timer-modal__countdown">
-          <span class="timer-modal__time" id="timer-modal-time">${this._formatRestTime(this._globalRemaining)}</span>
+          <span class="timer-modal__time" id="timer-modal-time" role="timer">${this._formatRestTime(this._globalRemaining)}</span>
           <span class="timer-modal__total">${this._formatRestTime(this._globalTotal)}</span>
         </div>
       </div>
       <div class="timer-modal__actions">
-        <button class="timer-modal__adj" data-action="timer-adjust" data-delta="-30">- 30 S</button>
-        <button class="timer-modal__adj" data-action="timer-adjust" data-delta="30">+ 30 S</button>
-        <button class="timer-modal__skip" data-action="timer-skip">IGNORER</button>
+        <button type="button" class="timer-modal__adj" data-action="timer-adjust" data-delta="-30">${escapeHtml(t('timer.minus_30'))}</button>
+        <button type="button" class="timer-modal__adj" data-action="timer-adjust" data-delta="30">${escapeHtml(t('timer.plus_30'))}</button>
+        <button type="button" class="timer-modal__skip" data-action="timer-skip">${escapeHtml(t('timer.skip'))}</button>
       </div>`;
   }
 
@@ -2518,9 +2872,9 @@ export default class SessionOverlay {
     el.innerHTML = `
       <div class="session-rest-bar__fill" id="session-rest-fill" style="width:${fillPct}%"></div>
       <div class="session-rest-bar__content">
-        <button class="session-rest-bar__btn" data-action="rest-add-time">+1:00</button>
-        <span class="session-rest-bar__time" id="session-rest-time">${this._formatRestTime(this._restRemaining)}</span>
-        <button class="session-rest-bar__btn" data-action="rest-skip">IGNORER</button>
+        <button type="button" class="session-rest-bar__btn" data-action="rest-add-time" aria-label="${escapeHtml(t('timer.add_minute_aria'))}">+1:00</button>
+        <span class="session-rest-bar__time" id="session-rest-time" role="timer">${this._formatRestTime(this._restRemaining)}</span>
+        <button type="button" class="session-rest-bar__btn" data-action="rest-skip">${escapeHtml(t('timer.skip'))}</button>
       </div>`;
 
     // Replace the idle timer row if found, otherwise append to the sets container
@@ -2551,24 +2905,6 @@ export default class SessionOverlay {
     const m = Math.floor(seconds / 60);
     const s = seconds % 60;
     return `${m}:${String(s).padStart(2, '0')}`;
-  }
-
-  // ---------------------------------------------------------------------------
-  // Toast notifications
-  // ---------------------------------------------------------------------------
-
-  _showToast(message, type = 'success') {
-    const container = document.getElementById('toast-container');
-    if (!container) return;
-    const toast = document.createElement('div');
-    toast.className = `toast toast--${type}`;
-    toast.textContent = message;
-    container.appendChild(toast);
-    requestAnimationFrame(() => requestAnimationFrame(() => toast.classList.add('toast--visible')));
-    setTimeout(() => {
-      toast.classList.remove('toast--visible');
-      setTimeout(() => toast.remove(), 300);
-    }, 3000);
   }
 
   // ---------------------------------------------------------------------------
@@ -2644,5 +2980,6 @@ export default class SessionOverlay {
     this._draftTimeout = null;
     this._releaseWakeLock();
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    document.removeEventListener('profile-changed', this._onProfileChanged);
   }
 }
