@@ -17,7 +17,7 @@
  */
 
 // @generated-begin precache — bloc écrit par tools/build-sw.mjs (« npm run sw ») : ne pas modifier à la main
-const CACHE_VERSION = 'gm-50d38d55f0fe';
+const CACHE_VERSION = 'gm-a9ee539e7f38';
 const PRECACHE_ASSETS = [
   './assets/fontawesome/css/fa-subset.min.css',
   './assets/fontawesome/webfonts/fa-regular-400.subset.woff2',
@@ -41,13 +41,19 @@ const PRECACHE_ASSETS = [
   './css/variables.css',
   './index.html',
   './js/app.js',
+  './js/back.js',
   './js/components/bottom-nav.js',
+  './js/components/dialog.js',
+  './js/components/exercise-picker.js',
   './js/components/modal.js',
+  './js/components/set-type-menu.js',
+  './js/components/toast.js',
   './js/data/exercises-seed.js',
   './js/data/locales/en.js',
   './js/data/locales/fr.js',
   './js/db.js',
   './js/i18n.js',
+  './js/install.js',
   './js/pages/entrainement.js',
   './js/pages/exercices.js',
   './js/pages/historique.js',
@@ -57,6 +63,7 @@ const PRECACHE_ASSETS = [
   './js/router.js',
   './js/store.js',
   './js/sw-update.js',
+  './js/theme.js',
   './js/utils/chart.js',
   './js/utils/export.js',
   './js/utils/helpers.js',
