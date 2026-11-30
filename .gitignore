@@ -5,3 +5,6 @@ node_modules/
 www/
 *.apk
 resources/.tmp*
+
+# Captures produites par les tests
+tests/.out/
