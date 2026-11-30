@@ -305,10 +305,23 @@
   box-shadow: var(--shadow-md);
   animation: toast-in var(--duration) var(--ease-spring);
   pointer-events: auto;
+  overflow-wrap: anywhere;
 }
 
 .toast--success { border-color: var(--success); color: var(--success); }
 .toast--error   { border-color: var(--danger);  color: var(--danger);  }
+.toast--warning { border-color: var(--warning); color: var(--warning); }
+.toast--info    { border-color: var(--accent);  color: var(--text);    }
+
+/* Sortie (js/components/toast.js) : fondu avant retrait du DOM */
+.toast--leaving {
+  opacity: 0;
+  transform: translateY(-8px);
+  transition:
+    opacity 200ms var(--ease),
+    transform 200ms var(--ease);
+  pointer-events: none;
+}
 
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(-8px) scale(0.96); }
@@ -330,7 +343,7 @@
 
 /**
  * Floating card above the bottom nav that invites the user to install the PWA.
- * Populated and shown by app.js via the beforeinstallprompt event (Chrome/Android)
+ * Populated and shown by js/install.js via the beforeinstallprompt event (Chrome/Android)
  * or iOS UA detection.
  * z-index: 15 — above nav (10) but below session overlay (20) and modals (30),
  * so it disappears naturally when a session starts.

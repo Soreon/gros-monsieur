@@ -17,7 +17,7 @@ import {
   estimate1RM,
 } from '../utils/helpers.js';
 import { lineChart } from '../utils/chart.js';
-import { getInstallState, requestInstall } from '../app.js';
+import { getInstallState, requestInstall } from '../install.js';
 import {
   dbGetProfile,
   dbSaveProfile,
@@ -25,7 +25,7 @@ import {
   dbGetAllMeasurements,
   dbGetAllExercises,
 } from '../db.js';
-import { setTheme, applyAccent, getAccentPref, supportsSystemAccent } from '../app.js';
+import { setTheme, applyAccent, getAccentPref, supportsSystemAccent } from '../theme.js';
 import { exportData, importData } from '../utils/export.js';
 import { pickCsvFile, parseStrongCsv, suggestMatches, runImport } from '../utils/strong-import.js';
 import { openModal, closeModal } from '../components/modal.js';
