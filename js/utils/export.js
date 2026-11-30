@@ -25,6 +25,20 @@
  * Toutes les fonctions renvoient un résultat structuré
  * `{ success, code, message, ... }` et ne lèvent pas d'exception : l'appelant
  * décide quoi afficher d'après `code`, sans comparer de textes.
+ *
+ * Exports CSV (lisibles dans un tableur, en plus de la sauvegarde JSON) :
+ *
+ *   exportCsv()             → toutes les séances, au format de l'export CSV de
+ *                             l'appli Strong (voir buildStrongCsv). Le fichier
+ *                             se réimporte par « Import Strong »
+ *                             (js/utils/strong-import.js).
+ *   exportMeasurementsCsv() → toutes les mesures (voir buildMeasurementsCsv).
+ *
+ * Toutes deux renvoient un ExportResult et s'enregistrent comme l'export JSON
+ * (plugin natif FileSaver dans l'APK, lien de téléchargement ailleurs). Elles
+ * doivent être appelées depuis un geste de l'utilisateur. Un CSV n'est PAS une
+ * sauvegarde complète (ni routines, ni profil, ni séries non cochées) : il ne
+ * met pas à jour la date du dernier export (getLastExportTime).
  */
 
 import {
@@ -35,7 +49,7 @@ import {
   dbGetAllMeasurements,
   dbTransaction,
 } from '../db.js';
-import { t, getLocale } from '../i18n.js';
+import { t, tn, getLocale } from '../i18n.js';
 
 /** Version courante du format d'export. Incrémenter si la structure change. */
 const EXPORT_VERSION = 2;
@@ -52,12 +66,14 @@ const LAST_EXPORT_KEY = 'gm-last-export';
 /**
  * @typedef {Object} ExportResult
  * @property {boolean} success            - true si le fichier a été produit
- * @property {'ok'|'cancelled'|'error'} code
+ * @property {'ok'|'cancelled'|'empty'|'error'} code
  *   - `ok`        : fichier enregistré (APK) ou téléchargement déclenché (navigateur)
  *   - `cancelled` : l'utilisateur a fermé le sélecteur de documents (APK uniquement)
+ *   - `empty`     : rien à exporter (exports CSV uniquement) ; aucun fichier produit
  *   - `error`     : échec ; détail dans `message`
  * @property {string} message             - texte traduit, affichable tel quel
  * @property {string} [fileName]          - nom du fichier (si `ok`)
+ * @property {number} [count]             - exports CSV : nombre de séances ou de mesures écrites (si `ok`)
  */
 
 /**
@@ -81,8 +97,12 @@ const LAST_EXPORT_KEY = 'gm-last-export';
  *   - `invalid`        : fichier illisible, mal formé ou d'une version trop récente
  *   - `session_active` : une séance est en cours, import refusé
  *   - `error`          : échec de l'écriture (les données existantes sont intactes)
- * @property {string} message       - texte traduit, affichable tel quel
+ * @property {string} message       - texte traduit, affichable tel quel ; si des
+ *   exercices ont dû être renommés (voir `renamed`), il le dit
  * @property {ImportInfo} [info]    - contenu du fichier (si `ok` ou `cancelled`)
+ * @property {{id: string, from: string, to: string}[]} [renamed] - si `ok` :
+ *   exercices personnalisés du fichier renommés parce que leur nom était déjà
+ *   porté par un exercice du catalogue (tableau vide le plus souvent)
  */
 
 // ── Export ────────────────────────────────────────────────────
@@ -113,25 +133,18 @@ async function _exportData() {
   try {
     const payload = await _buildExportPayload();
     const json = JSON.stringify(payload, null, 2);
-    let fileName = `gros-monsieur-${_fileDate(payload.exportedAt)}.json`;
 
-    const saver = window.Capacitor?.Plugins?.FileSaver;
-    if (saver) {
-      const res = await saver.saveText({ fileName, mimeType: 'application/json', text: json });
-      if (res?.status === 'cancelled') {
-        return _result('cancelled', t('export.export_cancelled'));
-      }
-      if (res?.status !== 'saved') {
-        throw new Error(res?.message || 'FileSaver');
-      }
-      // Le système peut avoir renommé le fichier (« nom (1).json »)
-      if (res.name) fileName = res.name;
-    } else {
-      _downloadViaLink(json, fileName);
+    const saved = await _saveTextFile({
+      fileName: `gros-monsieur-${_fileDate(payload.exportedAt)}.json`,
+      mimeType: 'application/json',
+      text:     json,
+    });
+    if (saved.cancelled) {
+      return _result('cancelled', t('export.export_cancelled'));
     }
 
     _rememberExport(payload.exportedAt);
-    return _result('ok', t('export.export_done', { file: fileName }), { fileName });
+    return _result('ok', t('export.export_done', { file: saved.fileName }), { fileName: saved.fileName });
   } catch (err) {
     console.error('[export.js] Erreur lors de l\'export :', err);
     return _result('error', t('export.export_error', { error: err?.message ?? String(err) }));
@@ -186,9 +199,34 @@ async function _buildExportPayload() {
   };
 }
 
+/**
+ * Enregistre un fichier texte — mécanique commune à tous les exports.
+ *
+ * - Dans l'APK (plugin natif `FileSaver`) : l'utilisateur choisit
+ *   l'emplacement avec le sélecteur de documents d'Android.
+ * - Dans le navigateur : téléchargement par lien.
+ *
+ * @param {{ fileName: string, mimeType: string, text: string }} file
+ * @returns {Promise<{ cancelled: boolean, fileName: string }>} `fileName` est
+ *   le nom réellement attribué (le système peut l'avoir changé en « nom (1) »)
+ * @throws {Error} si l'enregistrement échoue
+ */
+async function _saveTextFile({ fileName, mimeType, text }) {
+  const saver = window.Capacitor?.Plugins?.FileSaver;
+  if (!saver) {
+    _downloadViaLink(text, fileName, mimeType);
+    return { cancelled: false, fileName };
+  }
+
+  const res = await saver.saveText({ fileName, mimeType, text });
+  if (res?.status === 'cancelled') return { cancelled: true, fileName };
+  if (res?.status !== 'saved') throw new Error(res?.message || 'FileSaver');
+  return { cancelled: false, fileName: res.name || fileName };
+}
+
 /** Téléchargement navigateur : Blob + lien `<a download>` cliqué. */
-function _downloadViaLink(json, fileName) {
-  const blob = new Blob([json], { type: 'application/json' });
+function _downloadViaLink(text, fileName, mimeType) {
+  const blob = new Blob([text], { type: mimeType });
   const url = URL.createObjectURL(blob);
 
   const a = document.createElement('a');
@@ -212,6 +250,228 @@ function _rememberExport(timestamp) {
   }
 }
 
+// ── Export CSV des séances (format Strong) ────────────────────
+
+/**
+ * En-tête de l'export CSV de Strong — celui que reconnaît parseStrongCsv
+ * (js/utils/strong-import.js). Séparateur « ; », textes entre guillemets.
+ */
+const STRONG_CSV_HEADER = [
+  'Workout #', 'Date', 'Workout Name', 'Duration (sec)', 'Exercise Name',
+  'Set Order', 'Weight (kg)', 'Reps', 'RPE', 'Distance (meters)',
+  'Seconds', 'Notes', 'Workout Notes',
+];
+
+/** Type de série → colonne « Set Order » (une série normale porte son numéro). */
+const STRONG_SET_ORDER = { warmup: 'W', drop: 'D', failure: 'F' };
+
+/** Champ texte d'un CSV : entre guillemets, guillemets doublés. */
+function _csvText(value) {
+  return `"${String(value ?? '').replace(/"/g, '""')}"`;
+}
+
+/** Nombre d'un CSV : point décimal quelle que soit la langue, 0 si absent. */
+function _csvNumber(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? String(Math.round(n * 1000) / 1000) : '0';
+}
+
+/** « AAAA-MM-JJ HH:MM:SS » en heure locale (format des dates de Strong). */
+function _csvDate(timestamp) {
+  const d = new Date(timestamp);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${_fileDate(timestamp)} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+}
+
+/**
+ * Construit le CSV de séances au format de l'export de Strong. Fonction pure.
+ *
+ * Une ligne par série, dans l'ordre chronologique des séances :
+ *
+ *   Workout #;Date;Workout Name;Duration (sec);Exercise Name;Set Order;
+ *   Weight (kg);Reps;RPE;Distance (meters);Seconds;Notes;Workout Notes
+ *
+ * - « Set Order » : numéro de la série normale (W, D et F ne consomment pas
+ *   de numéro, comme dans Strong), « W » échauffement, « D » dégressive,
+ *   « F » échec, « Rest Timer » pour une ligne de minuteur (durée dans
+ *   « Seconds »), « Note » pour la note de l'exercice (texte dans « Notes »).
+ * - Série à durée (gainage) : durée dans « Seconds », poids et répétitions à 0.
+ * - Le nom de l'exercice est son nom ACTUEL (il a pu être renommé depuis la
+ *   séance) ; à défaut, la copie gardée dans la séance.
+ *
+ * Ce que le format ne sait pas porter, et qui n'est donc pas exporté :
+ * - les séries non cochées (Strong n'enregistre que les séries faites) — un
+ *   exercice sans série cochée, ou une séance sans exercice pratiqué,
+ *   n'apparaît pas ;
+ * - les millisecondes de l'heure de début ;
+ * - le RPE et la distance (colonnes présentes, vides ou à 0).
+ *
+ * Aller-retour : parseStrongCsv + runImport sur ce texte redonnent les mêmes
+ * séances (nom, début à la seconde, durée, exercices, séries cochées,
+ * minuteurs, notes). Deux blocs du même exercice dans une séance y sont
+ * fusionnés par l'import.
+ *
+ * @param {object[]} sessions  - séances (ordre quelconque)
+ * @param {object[]} [exercises] - exercices connus (pour les noms actuels)
+ * @returns {{ text: string, count: number }} `count` : séances écrites
+ */
+export function buildStrongCsv(sessions, exercises = []) {
+  const names = new Map((exercises || []).map((ex) => [ex?.id, ex?.name]));
+  const lines = [STRONG_CSV_HEADER.join(';')];
+  let count = 0;
+
+  const sorted = [...(sessions || [])]
+    .filter((s) => s && Number.isFinite(s.startTime))
+    .sort((a, b) => a.startTime - b.startTime);
+
+  for (const session of sorted) {
+    const rows = [];
+    for (const ex of (Array.isArray(session.exercises) ? session.exercises : [])) {
+      const sets = Array.isArray(ex?.sets) ? ex.sets : [];
+      // Exercice non pratiqué (rien de coché) : Strong n'en garderait rien.
+      if (!sets.some((s) => s && s.type !== 'timer' && s.completed)) continue;
+
+      const name = names.get(ex.exerciseId) || ex.exerciseName || '?';
+      const row = (order, { weight = 0, reps = 0, seconds = 0, note = '' } = {}) => rows.push([
+        _csvText(name), order, _csvNumber(weight), _csvNumber(reps), '', '0',
+        _csvNumber(seconds), _csvText(note),
+      ]);
+
+      if (ex.note) row('"Note"', { note: ex.note });
+
+      let number = 0;
+      for (const set of sets) {
+        if (!set) continue;
+        if (set.type === 'timer') {
+          if (set.duration > 0) row('"Rest Timer"', { seconds: set.duration });
+          continue;
+        }
+        if (!set.completed) continue;
+        const order = STRONG_SET_ORDER[set.type] ? `"${STRONG_SET_ORDER[set.type]}"` : String(++number);
+        // Durée d'une série : seulement s'il n'y a pas de répétitions (c'est
+        // ainsi que l'import la relit).
+        const seconds = !(set.reps > 0) && set.duration > 0 ? set.duration : 0;
+        row(order, { weight: set.weight, reps: Math.round(Number(set.reps) || 0), seconds });
+      }
+    }
+    if (rows.length === 0) continue;
+
+    count++;
+    const head = [
+      String(count),
+      _csvText(_csvDate(session.startTime)),
+      _csvText(session.name),
+      String(Math.max(0, Math.round(Number(session.duration) || 0))),
+    ];
+    const workoutNote = _csvText(session.note ?? '');
+    for (const cells of rows) lines.push([...head, ...cells, workoutNote].join(';'));
+  }
+
+  return { text: lines.join('\n') + '\n', count };
+}
+
+/**
+ * Exporte toutes les séances dans un fichier CSV au format de Strong
+ * (`gros-monsieur-seances-AAAA-MM-JJ.csv`). Voir {@link buildStrongCsv} pour
+ * le contenu et ses limites.
+ *
+ * À brancher sur un bouton des réglages :
+ *   const result = await exportCsv();
+ *   // result.code : 'ok' (result.fileName, result.count séances), 'cancelled',
+ *   //               'empty' (aucune séance à exporter), 'error'
+ *
+ * @returns {Promise<ExportResult>} ne rejette jamais
+ */
+export function exportCsv() {
+  return _exportCsvFile('seances', async () => {
+    const [sessions, exercises] = await Promise.all([dbGetAllSessions(), dbGetAllExercises()]);
+    return buildStrongCsv(sessions, exercises);
+  }, { empty: 'export.csv_empty', done: 'export.csv_done' });
+}
+
+// ── Export CSV des mesures ────────────────────────────────────
+
+/**
+ * Construit le CSV des mesures. Fonction pure. Mêmes conventions que le CSV
+ * des séances (séparateur « ; », textes entre guillemets, point décimal,
+ * dates locales), une ligne par mesure, de la plus ancienne à la plus récente :
+ *
+ *   Date;Measurement;Value;Unit
+ *   "2026-06-16 00:00:00";"weight";82.5;"kg"
+ *
+ * « Measurement » est l'identifiant du type (weight, body_fat, calories, neck,
+ * chest, bicep_left…), stable d'une langue à l'autre. Ce fichier n'est pas
+ * réimportable (Strong ne réimporte pas le sien non plus) : la sauvegarde
+ * JSON reste le moyen de restaurer des mesures.
+ *
+ * @param {object[]} measurements
+ * @returns {{ text: string, count: number }}
+ */
+export function buildMeasurementsCsv(measurements) {
+  const sorted = [...(measurements || [])]
+    .filter((m) => m && Number.isFinite(m.date) && Number.isFinite(Number(m.value)))
+    .sort((a, b) => (a.date - b.date) || ((a.createdAt || 0) - (b.createdAt || 0)));
+
+  const lines = ['Date;Measurement;Value;Unit'];
+  for (const m of sorted) {
+    lines.push([
+      _csvText(_csvDate(m.date)),
+      _csvText(m.type),
+      String(Math.round(Number(m.value) * 1000) / 1000),
+      _csvText(m.unit),
+    ].join(';'));
+  }
+  return { text: lines.join('\n') + '\n', count: sorted.length };
+}
+
+/**
+ * Exporte toutes les mesures dans un fichier CSV
+ * (`gros-monsieur-mesures-AAAA-MM-JJ.csv`). Voir {@link buildMeasurementsCsv}.
+ * Mêmes codes de résultat que {@link exportCsv}.
+ *
+ * @returns {Promise<ExportResult>} ne rejette jamais
+ */
+export function exportMeasurementsCsv() {
+  return _exportCsvFile('mesures', async () => buildMeasurementsCsv(await dbGetAllMeasurements()),
+    { empty: 'export.csv_measures_empty', done: 'export.csv_measures_done' });
+}
+
+/** Exports CSV en cours, par sorte : un second appel (double appui) le rejoint. */
+const _csvPending = new Map();
+
+/**
+ * Déroulement commun des exports CSV.
+ * @param {string} kind - sorte de fichier, reprise dans son nom
+ * @param {() => Promise<{text: string, count: number}>} build
+ * @param {{ empty: string, done: string }} keys - clés des messages (`done` est une clé plurielle)
+ * @returns {Promise<ExportResult>}
+ */
+function _exportCsvFile(kind, build, keys) {
+  if (_csvPending.has(kind)) return _csvPending.get(kind);
+
+  const pending = (async () => {
+    try {
+      const { text, count } = await build();
+      if (count === 0) return _result('empty', t(keys.empty));
+
+      const saved = await _saveTextFile({
+        fileName: `gros-monsieur-${kind}-${_fileDate(Date.now())}.csv`,
+        mimeType: 'text/csv',
+        text,
+      });
+      if (saved.cancelled) return _result('cancelled', t('export.export_cancelled'));
+
+      return _result('ok', tn(keys.done, count, { file: saved.fileName }), { fileName: saved.fileName, count });
+    } catch (err) {
+      console.error('[export.js] Erreur lors de l\'export CSV :', err);
+      return _result('error', t('export.export_error', { error: err?.message ?? String(err) }));
+    }
+  })().finally(() => { _csvPending.delete(kind); });
+
+  _csvPending.set(kind, pending);
+  return pending;
+}
+
 // ── Import ────────────────────────────────────────────────────
 
 /**
@@ -225,6 +485,17 @@ function _rememberExport(timestamp) {
  *  4. Demande une confirmation avant d'écraser les données existantes.
  *  5. Remplace routines, séances, mesures et exercices personnalisés, et
  *     réapplique l'état des exercices de base (fichiers version 2+).
+ *  6. Émet `profile-changed` sur `document` (detail : { profile }), comme
+ *     dbUpdateProfile : les écrans ouverts relisent réglages et données.
+ *
+ * Nom déjà pris : le store des exercices porte un index UNIQUE sur `name`. Un
+ * exercice personnalisé du fichier qui porte le nom d'un exercice du catalogue
+ * (créé avant que le catalogue ne s'enrichisse du même nom, ou sur un autre
+ * appareil) — ou celui d'un autre exercice du fichier — ferait échouer tout
+ * l'import. Il est importé sous un nom
+ * distinct — « Nom (perso) » — sans rien perdre : séances et routines le
+ * désignent par son identifiant. Le résultat le signale (`renamed`, et dans
+ * `message`).
  *
  * Doit être appelée directement depuis un geste de l'utilisateur (clic) :
  * le sélecteur de fichiers ne s'ouvre pas sinon.
@@ -330,6 +601,9 @@ export async function importData({ confirm } = {}) {
       ? new Map(data.exerciseStates.map((s) => [s.id, s]))
       : null;
 
+    /** Exercices personnalisés renommés (nom déjà pris par le catalogue). */
+    const renamed = [];
+
     await dbTransaction(
       ['profile', 'exercises', 'routines', 'sessions', 'measurements'],
       'readwrite',
@@ -343,11 +617,13 @@ export async function importData({ confirm } = {}) {
         // de base est conservé, seul son état utilisateur est réappliqué),
         // puis réinsertion des personnalisés importés.
         const exercisesStore = tx.objectStore('exercises');
+        const takenNames = new Set();   // noms des exercices qui restent en base
         const cursorReq = exercisesStore.openCursor();
         cursorReq.onsuccess = () => {
           const cursor = cursorReq.result;
           if (cursor) {
             const ex = cursor.value;
+            if (ex?.isCustom !== true && typeof ex?.name === 'string') takenNames.add(ex.name);
             if (ex?.isCustom === true) {
               cursor.delete();
             } else if (baseStates && ex) {
@@ -360,9 +636,27 @@ export async function importData({ confirm } = {}) {
             }
             cursor.continue();
           } else {
-            // Personnalisés existants supprimés : on insère ceux importés.
+            // Personnalisés existants supprimés : on insère ceux importés,
+            // sous un nom libre (index unique : un doublon annulerait tout).
+            // D'abord ceux dont le nom est libre, qui le gardent ; ensuite
+            // seulement les homonymes, pour qu'un nom de repli ne prenne pas
+            // la place d'un exercice qui n'avait rien demandé.
+            const clashing = [];
             for (const custom of customExercises) {
+              if (typeof custom.name === 'string') {
+                if (takenNames.has(custom.name)) {
+                  clashing.push(custom);
+                  continue;
+                }
+                takenNames.add(custom.name);
+              }
               exercisesStore.put(custom);
+            }
+            for (const custom of clashing) {
+              const name = _freeExerciseName(custom.name, takenNames);
+              takenNames.add(name);
+              renamed.push({ id: custom.id, from: custom.name, to: name });
+              exercisesStore.put({ ...custom, name });
             }
           }
         };
@@ -390,7 +684,24 @@ export async function importData({ confirm } = {}) {
       }
     );
 
-    return _result('ok', t('export.import_done'), { info });
+    // Les écrans ouverts (écran de séance, réglages…) tiennent une copie du
+    // profil : ils la relisent sur cet événement, comme après dbUpdateProfile.
+    try {
+      const profile = await dbGetProfile();
+      if (profile) {
+        document.dispatchEvent(new CustomEvent('profile-changed', { detail: { profile } }));
+      }
+    } catch (err) {
+      // L'import a réussi : un écran pas rafraîchi ne doit pas le faire passer pour un échec
+      console.warn('[export.js] Profil non relu après l\'import :', err);
+    }
+
+    let message = t('export.import_done');
+    if (renamed.length > 0) {
+      const list = renamed.map((r) => t('export.import_renamed_item', { from: r.from, to: r.to })).join(', ');
+      message += ' ' + tn('export.import_renamed', renamed.length, { list });
+    }
+    return _result('ok', message, { info, renamed });
   } catch (err) {
     console.error('[export.js] Erreur lors de l\'import :', err);
     return _result('error', t('export.import_error', { error: err?.message ?? String(err) }));
@@ -478,6 +789,22 @@ export function validateExportData(data) {
 /** Construit un résultat structuré ; `success` découle du code. */
 function _result(code, message, extra = {}) {
   return { success: code === 'ok', code, message, ...extra };
+}
+
+/**
+ * Nom libre pour un exercice personnalisé importé : le sien s'il n'est pas
+ * pris, sinon « Nom (perso) », puis « Nom (perso 2) »…
+ * @param {string} name
+ * @param {Set<string>} taken - noms déjà portés (comparaison exacte, comme l'index)
+ * @returns {string}
+ */
+function _freeExerciseName(name, taken) {
+  if (!taken.has(name)) return name;
+  let candidate = t('export.renamed_suffix', { name });
+  for (let n = 2; taken.has(candidate); n++) {
+    candidate = t('export.renamed_suffix_n', { name, n });
+  }
+  return candidate;
 }
 
 /** Compteur d'utilisation normalisé (entier ≥ 0, quelle que soit l'entrée). */
