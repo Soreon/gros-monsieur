@@ -268,6 +268,28 @@ export default {
   'settings.strong_import':      'Import from Strong (CSV)',
   'settings.strong_import_hint': 'Workouts exported from the Strong app',
 
+  // ── Data export / import (JSON) ─────────────────────────────
+  'export.export_done':           'Backup exported: {file}',
+  'export.export_cancelled':      'Export cancelled.',
+  'export.export_error':          'Export failed: {error}',
+  'export.no_file':               'No file selected.',
+  'export.confirm_import':        'Import the data exported on {date}?\n\nContents: {sessions} workout(s), {routines} routine(s), {measurements} measurement(s).\n\nThis will replace all your current data (routines, workouts, measurements, custom exercises).\n\nThis cannot be undone.',
+  'export.import_cancelled':      'Import cancelled.',
+  'export.import_done':           'Data imported successfully.',
+  'export.import_error':          'Import failed: {error}',
+  'export.import_session_active': 'A workout is in progress: finish or discard it before importing data.',
+  'export.invalid_json':          'The file is invalid or corrupted (malformed JSON).',
+  'export.invalid_file':          'Invalid file: {error}',
+  'export.err_not_object':        'The file does not contain a valid JSON object.',
+  'export.err_missing_field':     'Missing required field: "{field}".',
+  'export.err_bad_version':       'Invalid version: "{version}".',
+  'export.err_newer_version':     'Version {version} is not supported (highest supported: {max}). Please update the app.',
+  'export.err_bad_date':          'The "exportedAt" field must be a valid date (numeric timestamp).',
+  'export.err_not_array':         'The "{field}" field must be an array.',
+  'export.err_bad_item':          'Item "{item}" is not a valid object.',
+  'export.err_bad_item_id':       'Item "{item}" must have an "id" field (non-empty string).',
+  'export.err_bad_profile':       'The "profile" field must be an object.',
+
   // ── Strong import ───────────────────────────────────────────
   'strong.map_title':       'Match exercises',
   'strong.map_sub':         '{n} workouts, {m} exercises to match',

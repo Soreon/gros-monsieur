@@ -7,6 +7,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(android.os.Bundle savedInstanceState) {
         // Enregistré avant super : le pont doit connaître le plugin au démarrage
         registerPlugin(TimerNotification.class);
+        registerPlugin(FileSaver.class);
         super.onCreate(savedInstanceState);
     }
 }

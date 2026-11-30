@@ -268,6 +268,28 @@ export default {
   'settings.strong_import':      'Importer depuis Strong (CSV)',
   'settings.strong_import_hint': 'Séances exportées depuis l\'app Strong',
 
+  // ── Export / import des données (JSON) ──────────────────────
+  'export.export_done':           'Sauvegarde exportée : {file}',
+  'export.export_cancelled':      'Export annulé.',
+  'export.export_error':          'Erreur lors de l\'export : {error}',
+  'export.no_file':               'Aucun fichier sélectionné.',
+  'export.confirm_import':        'Importer les données exportées le {date} ?\n\nContenu : {sessions} séance(s), {routines} routine(s), {measurements} mesure(s).\n\nCette action remplacera toutes vos données actuelles (routines, séances, mesures, exercices personnalisés).\n\nCette opération est irréversible.',
+  'export.import_cancelled':      'Import annulé par l\'utilisateur.',
+  'export.import_done':           'Données importées avec succès.',
+  'export.import_error':          'Erreur lors de l\'import : {error}',
+  'export.import_session_active': 'Une séance est en cours : terminez-la ou annulez-la avant d\'importer des données.',
+  'export.invalid_json':          'Le fichier est invalide ou corrompu (JSON incorrect).',
+  'export.invalid_file':          'Fichier invalide : {error}',
+  'export.err_not_object':        'Le fichier ne contient pas un objet JSON valide.',
+  'export.err_missing_field':     'Champ obligatoire manquant : « {field} ».',
+  'export.err_bad_version':       'Version invalide : « {version} ».',
+  'export.err_newer_version':     'Version {version} non prise en charge (version maximale : {max}). Mettez l\'application à jour.',
+  'export.err_bad_date':          'Le champ « exportedAt » doit être une date valide (timestamp numérique).',
+  'export.err_not_array':         'Le champ « {field} » doit être un tableau.',
+  'export.err_bad_item':          'L\'élément « {item} » n\'est pas un objet valide.',
+  'export.err_bad_item_id':       'L\'élément « {item} » doit avoir un champ « id » (chaîne non vide).',
+  'export.err_bad_profile':       'Le champ « profile » doit être un objet.',
+
   // ── Import Strong ───────────────────────────────────────────
   'strong.map_title':       'Correspondance des exercices',
   'strong.map_sub':         '{n} séances, {m} exercices à faire correspondre',
