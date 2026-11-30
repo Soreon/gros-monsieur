@@ -299,6 +299,40 @@ export async function dbSaveProfile(profile) {
   return dbPut('profile', { ...profile, id: 'singleton' });
 }
 
+/**
+ * Modifie le profil de façon atomique : relit le profil enregistré, applique
+ * `mutate` dessus, puis le réécrit — le tout dans une seule transaction.
+ *
+ * À préférer à « dbGetProfile → modifier → dbSaveProfile » et surtout à
+ * l'enregistrement d'une copie gardée en mémoire : la page Réglages et l'écran
+ * de séance modifient chacun le profil (réglages, barre du calculateur, durées
+ * de minuteur) et s'écraseraient mutuellement avec une copie périmée.
+ *
+ * Émet ensuite `profile-changed` sur `document` (detail : { profile }) pour
+ * que les écrans ouverts relisent les réglages.
+ *
+ * @param {(profile: object) => void} mutate - modifie le profil en place (synchrone)
+ * @returns {Promise<object>} le profil enregistré
+ */
+export async function dbUpdateProfile(mutate) {
+  let saved = null;
+  await dbTransaction('profile', 'readwrite', (tx) => {
+    const store = tx.objectStore('profile');
+    const req = store.get('singleton');
+    req.onsuccess = () => {
+      const profile = req.result ?? defaultProfile();
+      if (!profile.settings) profile.settings = defaultProfile().settings;
+      mutate(profile);
+      profile.id = 'singleton';
+      profile.updatedAt = Date.now();
+      store.put(profile);
+      saved = profile;
+    };
+  });
+  document.dispatchEvent(new CustomEvent('profile-changed', { detail: { profile: saved } }));
+  return saved;
+}
+
 // ── Exercises ────────────────────────────────────────────────────────────────
 
 /** Retourne tous les exercices (seed + personnalisés). */
