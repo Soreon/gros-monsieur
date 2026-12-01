@@ -17,7 +17,7 @@
  */
 
 // @generated-begin precache — bloc écrit par tools/build-sw.mjs (« npm run sw ») : ne pas modifier à la main
-const CACHE_VERSION = 'gm-9dc401593bbf';
+const CACHE_VERSION = 'gm-1705035dd0be';
 const PRECACHE_ASSETS = [
   './assets/fontawesome/css/fa-subset.min.css',
   './assets/fontawesome/webfonts/fa-regular-400.subset.woff2',
@@ -51,6 +51,7 @@ const PRECACHE_ASSETS = [
   './js/components/dialog.js',
   './js/components/exercise-picker.js',
   './js/components/modal.js',
+  './js/components/numpad.js',
   './js/components/set-type-menu.js',
   './js/components/toast.js',
   './js/data/LICENCE-exercises-dataset.txt',

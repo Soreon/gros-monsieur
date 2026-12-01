@@ -431,6 +431,13 @@ export default class ProfilPage {
       return;
     }
 
+    // Clavier de l'appli : actif par défaut (absent des anciens profils)
+    if (key === 'customKeypad' && target.type === 'checkbox') {
+      const checked = target.checked;
+      this._updateProfile((p) => { p.settings.customKeypad = checked; });
+      return;
+    }
+
     // Repos automatique : rangé avec les autres réglages du minuteur
     if (key === 'restAutoStart' && target.type === 'checkbox') {
       const checked = target.checked;
@@ -1192,6 +1199,7 @@ export default class ProfilPage {
             ${this._toggleRow('soundEffects', s.soundEffects, 'settings.sound', 'settings.sound_desc')}
             ${this._toggleRow('lockCompletedSets', s.lockCompletedSets, 'settings.lock_sets')}
             ${this._toggleRow('confirmDeleteSet', s.confirmDeleteSet, 'settings.confirm_delete_set')}
+            ${this._toggleRow('customKeypad', s.customKeypad !== false, 'settings.custom_keypad', 'settings.custom_keypad_desc')}
 
             <div class="settings-row settings-row--stacked">
               <label class="settings-row__label" for="setting-previousSets">${escapeHtml(t('settings.prev_sets'))}</label>
@@ -1317,6 +1325,8 @@ export default class ProfilPage {
         el.checked = Boolean(s[key]);
       } else if (key === 'restAutoStart') {
         el.checked = s.restTimer?.autoStart !== false;
+      } else if (key === 'customKeypad') {
+        el.checked = s.customKeypad !== false;
       } else if (key === 'firstDayOfWeek') {
         el.value = String(firstDayOfWeek(p));
       } else if (SELECT_SETTINGS[key]?.includes(s[key])) {

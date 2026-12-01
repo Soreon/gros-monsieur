@@ -51,6 +51,7 @@ import { showToast } from '../components/toast.js';
 import { confirmDialog, choiceDialog } from '../components/dialog.js';
 import { openExercisePicker } from '../components/exercise-picker.js';
 import { openSetTypeMenu, openTempoEditor, openRpePicker } from '../components/set-type-menu.js';
+import { createNumpad } from '../components/numpad.js';
 import { updateExerciseExtras, NOTE_MAX_LENGTH } from './exercice-form.js';
 
 // Clé localStorage du brouillon de séance active (persistance anti-crash/refresh)
@@ -452,8 +453,11 @@ export default class SessionOverlay {
     // Colonne « précédent » : dépend du réglage previousSets
     if ((before.previousSets || 'same_routine') !== (this._settings.previousSets || 'same_routine')) {
       this._reloadPrevSets();
-    } else if (!!before.lockCompletedSets !== !!this._settings.lockCompletedSets) {
-      // Séries cochées verrouillées ou non : champs à redessiner
+    } else if (!!before.lockCompletedSets !== !!this._settings.lockCompletedSets
+            || (before.customKeypad !== false) !== this._numpadOn()) {
+      // Séries cochées verrouillées ou non, clavier de l'appli ou du
+      // téléphone : champs à redessiner
+      this._closeNumpad();
       this._reRenderAllSets();
     }
   }
@@ -928,6 +932,7 @@ export default class SessionOverlay {
   }
 
   _hide() {
+    this._closeNumpad();
     this._overlay.classList.remove('visible');
     clearTimeout(this._hideTimeout);
     this._hideTimeout = setTimeout(() => {
@@ -1009,6 +1014,7 @@ export default class SessionOverlay {
 
   _render() {
     this._openSwipeRow = null;
+    this._closeNumpad();   // le champ suivi va disparaître avec l'ancien rendu
     const exercisesHtml = this._session.exercises.map((ex, i) =>
       this._buildExerciseBlock(ex, i)
     ).join('');
@@ -1451,6 +1457,8 @@ export default class SessionOverlay {
     // en gris la valeur fantôme (voir _ghostFor).
     const ghost = this._ghostFor(ex, si);
     const fieldCols = setColumns(category);
+    // Clavier de l'appli : inputmode="none", le clavier du téléphone reste fermé
+    const im = (mode) => (this._numpadOn() ? 'none' : mode);
     const inputsHtml = fieldCols.map((col) => {
       const ghostText = ghost[col.field] > 0 ? this._ghostText(col.field, ghost[col.field]) : '';
       const common = `class="session-set-row__input"
@@ -1463,12 +1471,12 @@ export default class SessionOverlay {
       // celui de la langue de l'appli, sans mélange virgule / point d'un rendu
       // à l'autre, et les répétitions n'acceptent que des chiffres.
       if (col.kind === 'duration') {
-        return `<input type="text" inputmode="numeric" autocomplete="off" maxlength="9" enterkeyhint="next" ${common}>`;
+        return `<input type="text" inputmode="${im('numeric')}" autocomplete="off" maxlength="9" enterkeyhint="next" ${common}>`;
       }
       if (col.kind === 'integer') {
-        return `<input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="4" enterkeyhint="next" ${common}>`;
+        return `<input type="text" inputmode="${im('numeric')}" pattern="[0-9]*" autocomplete="off" maxlength="4" enterkeyhint="next" ${common}>`;
       }
-      return `<input type="text" inputmode="decimal" autocomplete="off" maxlength="8" enterkeyhint="next" ${common}>`;
+      return `<input type="text" inputmode="${im('decimal')}" autocomplete="off" maxlength="8" enterkeyhint="next" ${common}>`;
     }).join('');
 
     return `
@@ -1596,6 +1604,64 @@ export default class SessionOverlay {
         if (document.activeElement === input) { try { input.select(); } catch { /* sans effet */ } }
       });
     }
+    if (this._numpadOn()) this._openNumpad(input);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Clavier numérique de l'appli (réglage customKeypad, actif par défaut)
+  // ---------------------------------------------------------------------------
+
+  /** Le clavier de l'appli remplace-t-il celui du téléphone ? */
+  _numpadOn() {
+    return this._settings?.customKeypad !== false;
+  }
+
+  /** Ouvre le clavier sous le champ `input` (créé au premier usage). */
+  _openNumpad(input) {
+    this._numpad ??= createNumpad({
+      onNext: (el) => {
+        const next = this._nextSetInput(el);
+        if (next) next.focus();
+        else el.blur();
+      },
+      onStep: (el, sign) => this._numpadStep(el, sign),
+      onShow: (height) => {
+        this._overlay.classList.add('session-overlay--numpad');
+        this._overlay.style.setProperty('--numpad-height', `${height}px`);
+      },
+      onHide: () => this._overlay.classList.remove('session-overlay--numpad'),
+    });
+    this._numpad.open(input);
+    // Le champ ne doit pas rester caché sous le clavier
+    requestAnimationFrame(() => {
+      if (document.activeElement !== input) return;
+      const limit = window.innerHeight - this._numpad.height() - 12;
+      const rect = input.closest('.session-set-row')?.getBoundingClientRect() ?? input.getBoundingClientRect();
+      if (rect.bottom > limit) this._overlay.scrollTop += rect.bottom - limit;
+    });
+  }
+
+  _closeNumpad() {
+    this._numpad?.close();
+  }
+
+  /**
+   * − / + du clavier : la valeur du champ (à défaut celle proposée en gris)
+   * moins ou plus un pas — 2,5 kg, 1 répétition, 5 s, 0,1 km.
+   */
+  _numpadStep(input, sign) {
+    const field = input.dataset.field;
+    const ex = this._session?.exercises[Number(input.dataset.exIdx)];
+    const si = Number(input.dataset.si);
+    if (!ex || !ex.sets[si] || !SET_FIELDS.includes(field)) return;
+    const step = { weight: 2.5, reps: 1, duration: 5, distance: 0.1 }[field];
+    const current = parseFieldValue(field, input.value) || this._ghostFor(ex, si)[field] || 0;
+    const next = Math.max(0, Math.round((current + sign * step) * 100) / 100);
+    input.value = next > 0 ? this._fieldText(field, next) : '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    // Durée : le texte affiché doit rester une horloge propre (« 1:35 »)
+    if (field === 'duration') input.value = formatFieldValue('duration', next);
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch { /* sans effet */ }
   }
 
   /** Valeur d'un champ en texte, séparateur décimal de la langue active. */
@@ -1608,6 +1674,12 @@ export default class SessionOverlay {
 
   _onOverlayFocusOut(e) {
     const input = e.target;
+    // Clavier de l'appli : refermé quand le focus quitte les champs de série
+    if (this._numpad?.isOpen() && input?.classList?.contains('session-set-row__input')) {
+      setTimeout(() => {
+        if (!document.activeElement?.classList?.contains('session-set-row__input')) this._closeNumpad();
+      }, 0);
+    }
     if (input?.dataset?.action === 'pinned-input') {
       this._flushPinnedNote(input.dataset.exerciseId);
       return;
@@ -4297,6 +4369,8 @@ export default class SessionOverlay {
 
   /** Nettoyage complet (listeners globaux, timers, wake lock). */
   destroy() {
+    this._numpad?.destroy();
+    this._numpad = null;
     this._flushAllPinnedNotes();
     this._stopTimer();
     this._stopRestTimerImmediate();

@@ -2281,3 +2281,8 @@
 .session-set-row__rpe {
   color: var(--text-2);
 }
+
+/* Clavier de l'appli ouvert : les dernières séries peuvent remonter au-dessus */
+.session-overlay--numpad .session__content {
+  padding-bottom: calc(var(--numpad-height, 260px) + var(--space-4));
+}

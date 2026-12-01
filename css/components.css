@@ -913,3 +913,81 @@
   font-size: 11px;
   letter-spacing: 0.02em;
 }
+
+/* ── Clavier numérique de l'appli (js/components/numpad.js) ──
+   Ancré en bas, au-dessus de l'écran de séance (z 20) et sous les modales
+   (z 30). Grosses touches : on tape entre deux séries, souvent d'une main. */
+.numpad {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: calc(var(--z-session) + 5);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.25fr);
+  gap: 6px;
+  max-width: var(--max-width);
+  margin: 0 auto;
+  padding: 8px 8px calc(8px + var(--safe-bottom));
+  background: var(--surface-1);
+  border-top: 1px solid var(--line);
+  box-shadow: var(--shadow-float);
+  animation: numpad-in var(--duration-fast) var(--ease-out);
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.numpad[hidden] {
+  display: none;
+}
+
+@keyframes numpad-in {
+  from { transform: translateY(100%); }
+  to   { transform: none; }
+}
+
+.numpad__key {
+  min-height: 52px;
+  border: none;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 26px;
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.numpad__key:active {
+  background: var(--surface-3);
+  transform: scale(0.96);
+}
+
+.numpad__key:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.numpad__key--action {
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 18px;
+}
+
+.numpad__key--next {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-md);
+  font-weight: var(--fw-bold);
+  font-stretch: normal;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.numpad__key--next:active {
+  background: var(--accent);
+  filter: brightness(0.92);
+}
