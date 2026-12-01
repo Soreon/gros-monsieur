@@ -44,7 +44,7 @@
 // utilisent .picker-chips / .chip (css/components.css).
 
 import { t, getLocale } from '../i18n.js';
-import { escapeHtml, normalize, groupLetter, colorForId } from '../utils/helpers.js';
+import { escapeHtml, normalize, groupLetter } from '../utils/helpers.js';
 import { openModal, closeModal } from './modal.js';
 
 /** Ordre d'affichage des filtres (celui des libellés `muscle.*`). */
@@ -62,12 +62,11 @@ function muscleLabel(group) {
 }
 
 function itemHtml(ex) {
-  const color   = colorForId(String(ex.id));
   const initial = String(ex.name ?? '').trim().charAt(0).toUpperCase();
   return `
     <div class="exercise-item" role="button" tabindex="0"
          data-action="pick-exercise" data-id="${escapeHtml(ex.id)}">
-      <div class="exercise-item__icon" style="background:${color}22;color:${color};">${escapeHtml(initial)}</div>
+      <div class="exercise-item__icon${ex.isCustom === true ? ' exercise-item__icon--custom' : ''}" aria-hidden="true">${escapeHtml(initial)}</div>
       <div class="exercise-item__body">
         <div class="exercise-item__name">${escapeHtml(ex.name)}</div>
         <div class="exercise-item__meta">${escapeHtml(muscleLabel(ex.muscleGroup))}</div>

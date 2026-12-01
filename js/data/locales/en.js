@@ -104,6 +104,7 @@ export default {
   'history.repeat':            'Repeat this workout',
   'history.session_active':    'A workout is already in progress',
   'history.card_exercise':     '{n} × {name}',
+  'history.card_exercises':    'Exercises',
   'history.more_exercises.one':   '+ {n} more',
   'history.more_exercises.other': '+ {n} more',
   'history.edit':              'Edit workout',

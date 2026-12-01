@@ -104,6 +104,7 @@ export default {
   'history.repeat':            'Refaire cette séance',
   'history.session_active':    'Une séance est déjà en cours',
   'history.card_exercise':     '{n} × {name}',
+  'history.card_exercises':    'Exercices',
   'history.more_exercises.one':   '+ {n} autre',
   'history.more_exercises.other': '+ {n} autres',
   'history.edit':              'Modifier la séance',

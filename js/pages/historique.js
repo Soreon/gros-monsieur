@@ -42,6 +42,7 @@ import { confirmDialog } from '../components/dialog.js';
 import { openSetTypeMenu } from '../components/set-type-menu.js';
 import { openExercisePicker } from '../components/exercise-picker.js';
 import { recomputeDerived } from '../utils/stats.js';
+import { formatSet } from '../utils/set-fields.js';
 import {
   formatDuration,
   formatDate,
@@ -583,10 +584,17 @@ export default class HistoriquePage {
    * n'apparaît pas.
    */
   _cardExercisesHtml(session) {
+    // Deux colonnes, comme Strong : « 3 × Squat (Barre) » | meilleure série
     const lines = [];
     for (const ex of (session.exercises || [])) {
       const done = (ex?.sets || []).filter(s => s && s.completed && s.type !== 'timer').length;
-      if (done > 0) lines.push(t('history.card_exercise', { n: done, name: this._exerciseName(ex) }));
+      if (done === 0) continue;
+      const category = this._exercises.get(ex.exerciseId)?.category ?? ex.category;
+      lines.push({
+        text: t('history.card_exercise', { n: done, name: this._exerciseName(ex) }),
+        best: ex.bestSet ? formatSet(ex.bestSet, category) : '',
+        pr:   (ex.sets || []).some(s => s && s.isPR),
+      });
     }
     if (lines.length === 0) return '';
 
@@ -596,7 +604,12 @@ export default class HistoriquePage {
 
     return `
       <span class="hist-card__exercises">
-        ${shown.map(line => `<span class="hist-card__exercise">${escapeHtml(line)}</span>`).join('')}
+        <span class="hist-card__col-label" aria-hidden="true">${escapeHtml(t('history.card_exercises'))}</span>
+        <span class="hist-card__col-label" aria-hidden="true">${escapeHtml(t('history.best_set'))}</span>
+        ${shown.map(line => `
+          <span class="hist-card__exercise">${escapeHtml(line.text)}</span>
+          <span class="hist-card__best">${escapeHtml(line.best)}${line.pr
+            ? ` <i class="fa-solid fa-trophy hist-card__best-pr" aria-label="${escapeHtml(t('session.pr_badge'))}"></i>` : ''}</span>`).join('')}
         ${rest > 0 ? `<span class="hist-card__more">${escapeHtml(tn('history.more_exercises', rest))}</span>` : ''}
       </span>`;
   }
@@ -626,9 +639,8 @@ export default class HistoriquePage {
       <button type="button" class="hist-card" data-session-id="${escapeHtml(session.id)}">
         <span class="hist-card__header">
           <span class="hist-card__name">${escapeHtml(session.name)}</span>
-          ${prBadgeHtml}
+          <span class="hist-card__date">${escapeHtml(dateStr)} · ${escapeHtml(timeStr)}</span>
         </span>
-        <span class="hist-card__date">${escapeHtml(dateStr)} · ${escapeHtml(timeStr)}</span>
         ${this._cardExercisesHtml(session)}
         <span class="hist-card__stats">
           <span class="hist-card__stat">
@@ -636,6 +648,7 @@ export default class HistoriquePage {
             ${escapeHtml(durationStr)}
           </span>
           ${volumeHtml}
+          ${prBadgeHtml}
         </span>
       </button>`;
   }

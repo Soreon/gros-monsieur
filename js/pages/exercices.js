@@ -16,7 +16,7 @@
 // js/pages/exercice-form.js, partagé avec la fiche.
 
 import { t, tn, getLocale } from '../i18n.js';
-import { escapeHtml, colorForId, normalize, groupLetter } from '../utils/helpers.js';
+import { escapeHtml, normalize, groupLetter } from '../utils/helpers.js';
 import { dbGetAllExercises, dbGetAllSessions } from '../db.js';
 import { navigate } from '../router.js';
 import { openPageLayer } from '../back.js';
@@ -182,6 +182,14 @@ export default class ExercicesPage {
               aria-label="${escapeHtml(label)}" ${extra}>
         <i class="fa-solid ${icon}" aria-hidden="true"></i>
       </button>`;
+    // Filtrer et Trier : pastilles avec libellé, sur la ligne sous le titre
+    // (css : .ex-header en grille). Le nom accessible reste l'aria-label.
+    const pillBtn = (id, action, label, icon, text, extra = '') => `
+      <button type="button" class="btn ex-icon-btn ex-pill" id="${id}" data-action="${action}"
+              aria-label="${escapeHtml(label)}" ${extra}>
+        <i class="fa-solid ${icon}" aria-hidden="true"></i>
+        <span class="ex-pill__label" aria-hidden="true">${escapeHtml(text)}</span>
+      </button>`;
 
     return `
       <div class="page" id="ex-page">
@@ -205,8 +213,8 @@ export default class ExercicesPage {
           </div>
           <div class="page-actions ex-actions${searching ? ' hidden' : ''}" id="ex-actions">
             ${iconBtn('ex-btn-search', 'open-search', t('action.search'), 'fa-magnifying-glass')}
-            ${iconBtn('ex-btn-filter', 'open-filter', t('action.filter'), 'fa-sliders', 'aria-haspopup="dialog"')}
-            ${iconBtn('ex-btn-sort', 'open-sort', t('action.sort'), 'fa-arrow-up-arrow-down', 'aria-haspopup="dialog"')}
+            ${pillBtn('ex-btn-filter', 'open-filter', t('action.filter'), 'fa-sliders', t('action.filter'), 'aria-haspopup="dialog"')}
+            ${pillBtn('ex-btn-sort', 'open-sort', t('action.sort'), 'fa-arrow-up-arrow-down', this._sortLabel(), 'aria-haspopup="dialog"')}
             ${iconBtn('ex-btn-menu', 'open-menu', t('exercises.menu'), 'fa-ellipsis-vertical', 'aria-haspopup="dialog"')}
           </div>
         </div>
@@ -258,11 +266,19 @@ export default class ExercicesPage {
         .map((value) => ({ kind, value, label: def.label(value) })));
   }
 
+  /** Libellé du tri en cours, affiché sur la pastille « Trier ». */
+  _sortLabel() {
+    const mode = SORT_MODES.find((m) => m.value === listState.sortMode) ?? SORT_MODES[0];
+    return t(mode.key);
+  }
+
   _renderList() {
     const container = document.getElementById('ex-list-container');
     if (!container) return;
 
     this._renderChips();
+    const sortLabel = document.querySelector('#ex-btn-sort .ex-pill__label');
+    if (sortLabel) sortLabel.textContent = this._sortLabel();
 
     const exercises = this._visibleExercises();
     const query = listState.searchQuery.trim();
@@ -339,17 +355,18 @@ export default class ExercicesPage {
   _buildExerciseItem(ex) {
     const name    = String(ex.name ?? '');
     const initial = name.trim().charAt(0).toUpperCase() || '?';
-    const color   = colorForId(String(ex.id));
+    const custom  = ex.isCustom === true;
     const last    = this._lastPerformed.get(ex.id);
     const meta    = [
       muscleLabel(ex.muscleGroup),
-      ex.isCustom === true ? t('exercises.detail_custom') : '',
+      custom ? t('exercises.detail_custom') : '',
       // Dernière exécution, comme sur les cartes de routine
       last ? relativeDay(last) : '',
     ].filter(Boolean).join(' · ');
+    // Nombre de séances : « ×48 » en étiquette mono
     const count = ex.usageCount > 0
-      ? `<span class="exercise-item__count badge badge--accent">
-           <span aria-hidden="true">${ex.usageCount}</span>
+      ? `<span class="exercise-item__count">
+           <span aria-hidden="true">×${ex.usageCount}</span>
            <span class="sr-only">${escapeHtml(tn('exercises.usage_count', ex.usageCount))}</span>
          </span>`
       : '';
@@ -359,7 +376,7 @@ export default class ExercicesPage {
       <button type="button"
               class="exercise-item ex-row${ex.isArchived ? ' exercise-item--archived' : ''}"
               data-action="open-exercise" data-id="${escapeHtml(ex.id)}">
-        <span class="exercise-item__icon" style="background:${color}22;color:${color};" aria-hidden="true">${escapeHtml(initial)}</span>
+        <span class="exercise-item__icon${custom ? ' exercise-item__icon--custom' : ''}" aria-hidden="true">${escapeHtml(initial)}</span>
         <span class="exercise-item__body">
           <span class="exercise-item__name">${escapeHtml(name)}</span>
           <span class="exercise-item__meta">${escapeHtml(meta)}</span>

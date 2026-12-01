@@ -39,7 +39,6 @@ import {
   uid,
   formatDateShort,
   escapeHtml,
-  colorForId,
   normalize,
 } from '../utils/helpers.js';
 import {
@@ -602,14 +601,13 @@ export default class EntrainementPage {
   // Fragments HTML communs au détail et à l'éditeur
   // -------------------------------------------------------------------------
 
-  /** Pastille de l'exercice : initiale colorée, ou alerte s'il n'existe plus. */
-  _entryIconHtml(entry, info, cls) {
+  /** Pastille de l'exercice : initiale sur tuile neutre, ou alerte s'il n'existe plus. */
+  _entryIconHtml(_entry, info, cls) {
     if (info.missing) {
       return `<span class="${cls} ${cls}--missing" aria-hidden="true"><i class="fa-solid fa-triangle-exclamation"></i></span>`;
     }
-    const color = colorForId(String(entry.exerciseId));
     const initial = info.name.trim().charAt(0).toUpperCase();
-    return `<span class="${cls}" style="background:${color}22;color:${color};" aria-hidden="true">${escapeHtml(initial)}</span>`;
+    return `<span class="${cls}" aria-hidden="true">${escapeHtml(initial)}</span>`;
   }
 
   _archivedBadgeHtml(info) {
