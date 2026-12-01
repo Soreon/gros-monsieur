@@ -848,14 +848,45 @@
   color: var(--danger);
 }
 
-.ex-fiche__text {
-  padding: var(--space-4);
+/* Instructions : étapes numérotées dans une carte, pastille de numéro à gauche */
+.ex-steps {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
+  counter-reset: ex-step;
+}
+
+.ex-steps__item {
+  position: relative;
+  padding: var(--space-2) 0 var(--space-2) calc(1.75rem + var(--space-3));
   font-size: var(--text-md);
   line-height: 1.5;
   color: var(--text);
+  counter-increment: ex-step;
+}
+
+.ex-steps__item + .ex-steps__item {
+  border-top: 1px solid var(--border);
+}
+
+.ex-steps__item::before {
+  content: counter(ex-step);
+  position: absolute;
+  left: 0;
+  top: var(--space-2);
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: 1;
 }
 
 /* Préférences : libellé à gauche, bouton « valeur + chevron » à droite */

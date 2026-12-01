@@ -445,7 +445,7 @@ module.exports = [
 
       await gotoFiche(h, ids.bodyweight);
       await showTab(page, 'records');
-      assert.strictEqual(await record(page, 'reps'), '12 rép.');
+      assert.strictEqual(await record(page, 'reps'), '12 réps');
       assert.strictEqual(
         await page.locator('[data-record="e1rm"], [data-record="heaviest"], [data-record="volume"], #ex-fiche-rm').count(),
         0
@@ -458,15 +458,15 @@ module.exports = [
       await showTab(page, 'history');
       assert.deepStrictEqual(
         await page.locator('.ex-set__value').allInnerTexts(),
-        ['8 rép.', '12 rép.', '6 rép.']
+        ['8 réps', '12 réps', '6 réps']
       );
       await shot(h, 'exercices-fiche-poids-du-corps');
 
       await gotoFiche(h, ids.duration);
       await showTab(page, 'records');
-      assert.strictEqual(await record(page, 'duration'), '1m 35s');
+      assert.strictEqual(await record(page, 'duration'), '1:35');
       await showTab(page, 'history');
-      assert.deepStrictEqual(await page.locator('.ex-set__value').allInnerTexts(), ['1m 35s', '1m']);
+      assert.deepStrictEqual(await page.locator('.ex-set__value').allInnerTexts(), ['1:35', '1:00']);
 
       await gotoFiche(h, SQUAT);
       await showTab(page, 'records');
@@ -878,7 +878,8 @@ module.exports = [
         await page.locator('.ex-tab').allInnerTexts(),
         ['About', 'History', 'Charts', 'Records']
       );
-      assert.match(await page.locator('#ex-fiche-instructions').innerText(), /Lie on the bench/);
+      await page.waitForSelector('#ex-fiche-instructions:not([hidden]) .ex-steps__item');
+      assert.match(await page.locator('#ex-fiche-instructions').innerText(), /Lie flat on a bench/);
       await showTab(page, 'history');
       assert.match(await page.locator('#ex-fiche').innerText(), /No workout yet/);
       assert.strictEqual(await page.getAttribute('[data-action="fiche-back"]', 'aria-label'), 'Back');

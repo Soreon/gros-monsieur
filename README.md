@@ -8,7 +8,7 @@ Application PWA de suivi d'entraînement fitness et musculation.
 
 ## Fonctionnalités
 
-- **Bibliothèque d'exercices** — +100 exercices pré-chargés (barre, haltère, machine, poids de corps, cardio), filtres, recherche, création d'exercices personnalisés
+- **Bibliothèque d'exercices** — près de 300 exercices pré-chargés (barre, haltère, poulie, machine, kettlebell, poids de corps, cardio) avec instructions pas à pas, filtres, recherche, création d'exercices personnalisés
 - **Routines** — création et édition de routines d'entraînement réutilisables
 - **Session active** — timer en temps réel, log des séries (kg × reps), détection automatique des PRs, minuteur de repos configurable, minimisation en barre flottante
 - **Historique** — séances groupées par mois, vue détail, suppression
@@ -117,3 +117,7 @@ par un nouvel APK.
 
 Toutes les données sont stockées localement dans IndexedDB (aucun serveur, aucun compte).
 Export/import JSON disponible depuis les paramètres.
+
+## Crédits
+
+Instructions d'exécution des exercices et une partie du catalogue : textes du jeu de données [exercises-dataset](https://github.com/hasaneyldrm/exercises-dataset), Copyright (c) 2026 Hasan Emir Yıldırım, sous licence MIT (texte complet dans `js/data/LICENCE-exercises-dataset.txt`). Seuls les textes et données sont repris ; les images et animations de ce dépôt, qui ne sont pas sous cette licence, ne sont pas utilisées.

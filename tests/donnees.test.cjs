@@ -17,7 +17,7 @@ const assert = require('node:assert');
  * utilisateurs existants), puis reporter ici la version et l'empreinte.
  */
 const CATALOG_VERSION = 3;
-const CATALOG_FINGERPRINT = '242-a1464a4a';
+const CATALOG_FINGERPRINT = '293-46c019df';
 
 /** Recharge la page : l'appli redémarre et relance initDB(). */
 async function restart(h) {

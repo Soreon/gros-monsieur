@@ -162,6 +162,7 @@ module.exports = [
         volume:   ['r2', 680, 85, 8],
         reps:     ['r1', 10, 40, 10],
         duration: null,
+        distance: null,
       });
       // Une séance qui bat le record plusieurs fois n'apparaît qu'une fois
       assert.deepStrictEqual(stats.history, {
@@ -170,6 +171,7 @@ module.exports = [
         volume:   [['r1', 640], ['r2', 680]],
         reps:     [['r1', 10]],
         duration: [],
+        distance: [],
       });
       assert.deepStrictEqual(stats.best, [
         '100x1@r3', '90x3@r2', '90x3@r2',
@@ -177,10 +179,10 @@ module.exports = [
         '40x10@r1', '40x10@r1', null, null,
       ]);
       assert.deepStrictEqual(stats.predicted, [107.5, 101, 97.5, 95, 92, 89.5, 87, 85, 82.5, 80.5, 78.5, 77]);
-      assert.deepStrictEqual(stats.totals, { sessions: 3, sets: 7, reps: 43, volume: 3165 });
+      assert.deepStrictEqual(stats.totals, { sessions: 3, sets: 7, reps: 43, volume: 3165, duration: 0, distance: 0 });
       assert.deepStrictEqual(stats.series, {
         e1rm: [101.5, 107.5, 105], weight: [80, 90, 100], volume: [1520, 950, 695],
-        reps: [10, 8, 7], duration: [],
+        reps: [10, 8, 7], duration: [], distance: [],
       });
       assert.deepStrictEqual(stats.tie, {
         weight: ['b', 100, 100, 3], weightHistory: [['a', 100]], sessions: 2, sets: 2,
@@ -194,7 +196,7 @@ module.exports = [
       assert.strictEqual(await record(page, 'e1rm'), '107,5 kg');
       assert.strictEqual(await record(page, 'heaviest'), '100 kg');
       assert.strictEqual(await record(page, 'volume'), '680 kg');
-      assert.strictEqual(await record(page, 'reps'), '10 rép.');
+      assert.strictEqual(await record(page, 'reps'), '10 réps');
       assert.strictEqual(await page.locator('[data-record="duration"]').count(), 0);
 
       // Historique des records, un type à la fois, le plus récent d'abord
@@ -215,7 +217,7 @@ module.exports = [
       await pickType('Volume');
       assert.deepStrictEqual(await values(), ['680 kg', '640 kg']);
       await pickType('Réps');
-      assert.deepStrictEqual(await values(), ['10 rép.']);
+      assert.deepStrictEqual(await values(), ['10 réps']);
       const dates = await page.locator('.ex-rec-row__date').allInnerTexts();
       assert.match(dates[0], /^\d{2}\/\d{2}\/\d{4}$/);
 
@@ -289,7 +291,7 @@ module.exports = [
       );
       assert.match(
         await page.locator('[data-chart="reps"] svg').getAttribute('aria-label'),
-        /de 10 rép\. à 7 rép\.$/
+        /de 10 réps à 7 réps$/
       );
       const labels = await page.locator('[data-chart="weight"] svg text').allTextContents();
       assert.ok(labels.includes('100 kg'), 'valeur du dernier point : ' + labels.join(' | '));
@@ -361,14 +363,45 @@ module.exports = [
   // ── À propos ───────────────────────────────────────────────────────────────
 
   {
-    name: 'à propos : instructions, note et repos enregistrés sur un exercice du catalogue',
+    name: 'à propos : instructions pas à pas (fr, en), note et repos enregistrés sur un exercice du catalogue',
     async run(h) {
       const { page } = h;
       await h.goto('exercices');
       await gotoFiche(h, BENCH);
 
-      // Instructions du catalogue ; rubrique absente quand il n'y en a pas
-      assert.match(await page.locator('#ex-fiche-instructions').innerText(), /Allongé sur le banc/);
+      // Instructions du catalogue : étapes du jeu de données exercises-dataset,
+      // chargées à la demande (le fichier de langue n'est importé qu'ici)
+      const steps = async () => {
+        await page.waitForSelector('#ex-fiche-instructions:not([hidden]) .ex-steps__item');
+        return page.locator('#ex-fiche-instructions .ex-steps__item').allInnerTexts();
+      };
+      const fr = await steps();
+      assert.strictEqual(fr.length, 7);
+      assert.strictEqual(fr[0], 'Allonge-toi à plat sur un banc, les pieds à plat au sol et le dos plaqué contre le banc.');
+      assert.strictEqual(fr[6], 'Répète le nombre de répétitions souhaité.');
+      assert.match(await page.locator('#ex-fiche-instructions h2').innerText(), /instructions/i);
+      await shot(h, 'fiche-apropos-instructions-sombre');
+      await setTheme(page, 'light');
+      await shot(h, 'fiche-apropos-instructions-clair');
+      await setTheme(page, 'dark');
+
+      // En anglais : les étapes anglaises du même exercice
+      await page.evaluate(() => localStorage.setItem('gm-locale', 'en'));
+      await page.reload();
+      await page.waitForSelector('#ex-fiche');
+      const en = await steps();
+      assert.strictEqual(en.length, 7);
+      assert.strictEqual(en[0], 'Lie flat on a bench with your feet flat on the ground and your back pressed against the bench.');
+      // Un exercice sans équivalent sûr dans le jeu de données garde le texte
+      // rédigé pour l'appli, découpé en étapes
+      await gotoFiche(h, 'ex_plank_duration');
+      assert.match((await steps())[0], /^Rest on your forearms and toes/);
+      await page.evaluate(() => localStorage.setItem('gm-locale', 'fr'));
+      await page.reload();
+      await page.waitForSelector('#ex-fiche');
+      assert.match((await steps())[0], /^En appui sur les avant-bras/);
+      await gotoFiche(h, BENCH);
+      await steps();
 
       // Note : enregistrée peu après la frappe, sans bouton
       const note = 'Prise à 81 cm <b>largeur</b>\nArrêt des sécurités : cran 4';
@@ -479,14 +512,116 @@ module.exports = [
       assert.strictEqual('note' in (await h.dbCall('dbGet', 'exercises', BENCH)), false);
 
       // Exercice sans instructions : pas de rubrique vide
-      await gotoFiche(h, 'ex_zercher_squat_barbell');
-      assert.strictEqual(await page.locator('#ex-fiche-instructions').count(), 0);
+      await gotoFiche(h, 'ex_box_squat_barbell');
+      await page.waitForTimeout(300);
+      assert.strictEqual(await page.locator('#ex-fiche-instructions').isHidden(), true);
+      assert.strictEqual(await page.locator('#ex-fiche-instructions .ex-steps__item').count(), 0);
       assert.strictEqual(await page.locator('#ex-fiche-note').count(), 1);
     },
   },
 
-  // ── Catalogue ──────────────────────────────────────────────────────────────
+  // ── Catégories ─────────────────────────────────────────────────────────────
 
+  {
+    name: 'fiche selon la catégorie : lest, assistance, cardio ; échauffements exclus des records',
+    async run(h) {
+      const { page } = h;
+      await h.goto('exercices');
+      const ASSIST = 'ex_pullup_assisted';
+      const RUN = 'ex_running_cardio';
+      const cardio = (distance, duration) => ({ type: 'normal', weight: 0, reps: 0, distance, duration, completed: true, isPR: false });
+      await h.dbCall('dbPutSession', makeSession('c1', daysAgo(20), [
+        block(PULLUP, 'Traction', [set(0, 8), set(10, 6), set(20, 3, { type: 'warmup' })]),
+        block(ASSIST, 'Traction (Assistée)', [set(20, 8), set(10, 6)]),
+        block(RUN, 'Course à pied (Cardio)', [cardio(5, 1500)]),
+      ]));
+      await h.dbCall('dbPutSession', makeSession('c2', daysAgo(5), [
+        block(PULLUP, 'Traction', [set(15, 5), set(0, 12)]),
+        block(RUN, 'Course à pied (Cardio)', [cardio(8, 2700)]),
+      ]));
+      await recompute(page);
+
+      // Le calcul, catégorie « poids du corps » : le lest est le poids, et
+      // l'échauffement à +20 kg ne compte nulle part
+      const pure = await page.evaluate(async (id) => {
+        const { computeExerciseStats } = await import('./js/pages/exercice-fiche.js');
+        const db = await import('./js/db.js');
+        const s = computeExerciseStats(id, await db.dbGetAllSessions(), 'bodyweight');
+        const mark = (m) => (m ? [m.sessionId, m.value] : null);
+        return {
+          types: s.types,
+          records: Object.fromEntries(s.types.map((k) => [k, mark(s.records[k])])),
+          weightHistory: s.recordHistory.weight.map(mark),
+          totals: s.totals,
+          repMaxes: s.repMaxes.length,
+        };
+      }, PULLUP);
+      assert.deepStrictEqual(pure, {
+        types: ['reps', 'weight', 'volume'],
+        records: { reps: ['c2', 12], weight: ['c2', 15], volume: ['c2', 75] },
+        weightHistory: [['c1', 10], ['c2', 15]],
+        totals: { sessions: 2, sets: 4, reps: 31, volume: 135, duration: 0, distance: 0 },
+        repMaxes: 0,
+      });
+
+      // Poids du corps : lest affiché « +15 kg », pas de 1RM ni de tableau
+      await gotoFiche(h, PULLUP);
+      await showTab(page, 'records');
+      assert.strictEqual(await record(page, 'reps'), '12 réps');
+      assert.strictEqual((await page.locator('[data-record="heaviest"] .ex-record__label').textContent()).trim(), 'Lest max');
+      assert.strictEqual(await record(page, 'heaviest'), '+15 kg');
+      assert.match(await page.locator('[data-record="heaviest"] .ex-record__sub').innerText(), /^× 5 · /);
+      assert.strictEqual(await record(page, 'volume'), '75 kg');
+      assert.strictEqual(await page.locator('[data-record="e1rm"], #ex-fiche-rm').count(), 0);
+      assert.strictEqual(await record(page, 'total-volume'), '135 kg');
+      assert.deepStrictEqual(
+        await page.locator('[data-action="fiche-rec-type"]').allInnerTexts(),
+        ['Réps', 'Lest', 'Volume']
+      );
+      await shot(h, 'fiche-records-poids-du-corps-sombre');
+      await showTab(page, 'history');
+      assert.deepStrictEqual(
+        await page.locator('.ex-set__value').allInnerTexts(),
+        ['+15 kg × 5', '12 réps', '8 réps', '+10 kg × 6', '+20 kg × 3']
+      );
+      assert.deepStrictEqual(
+        (await page.locator('.ex-session').last().locator('.ex-set__type').allInnerTexts()).map((v) => v.split('\n')[0]),
+        ['1', '2', 'W'],
+        'échauffement marqué W, hors numérotation'
+      );
+      assert.strictEqual(await page.locator('.ex-set__e1rm').count(), 0, 'pas de 1RM par série');
+      assert.match(await page.locator('.ex-session__e1rm').first().innerText(), /^Meilleure : /);
+      await setTheme(page, 'light');
+      await shot(h, 'fiche-historique-poids-du-corps-clair');
+      await setTheme(page, 'dark');
+
+      // Assisté : l'assistance s'affiche « −20 kg », seules les répétitions font record
+      await gotoFiche(h, ASSIST);
+      await showTab(page, 'records');
+      assert.strictEqual(await record(page, 'reps'), '8 réps');
+      assert.strictEqual(await page.locator('[data-record="heaviest"], [data-record="volume"]').count(), 0);
+      await showTab(page, 'history');
+      assert.deepStrictEqual(await page.locator('.ex-set__value').allInnerTexts(), ['−20 kg × 8', '−10 kg × 6']);
+
+      // Cardio : distance et durée
+      await gotoFiche(h, RUN);
+      await showTab(page, 'records');
+      assert.strictEqual(await record(page, 'distance'), '8 km');
+      assert.match(await page.locator('[data-record="distance"] .ex-record__sub').innerText(), /^45:00 · /);
+      assert.strictEqual(await record(page, 'duration'), '45:00');
+      assert.strictEqual(await record(page, 'total-distance'), '13 km');
+      assert.strictEqual(await record(page, 'total-duration'), '1:10:00');
+      assert.strictEqual(await page.locator('[data-record="total-volume"], [data-record="total-reps"]').count(), 0);
+      await showTab(page, 'history');
+      assert.deepStrictEqual(await page.locator('.ex-set__value').allInnerTexts(), ['8 km en 45:00', '5 km en 25:00']);
+      await showTab(page, 'charts');
+      assert.strictEqual(await page.locator('[data-chart="distance"]').count(), 1);
+      assert.strictEqual(await page.locator('[data-chart="duration"]').count(), 1);
+      assert.strictEqual(await page.locator('[data-chart="e1rm"], [data-chart="volume"]').count(), 0);
+    },
+  },
+
+  // ── Catalogue ──────────────────────────────────────────────────────────────
   {
     name: 'catalogue étendu : un utilisateur existant reçoit les ajouts sans rien perdre, sans doublon de nom',
     async run(h) {
@@ -510,28 +645,39 @@ module.exports = [
           id: 'perso-traction', name: 'Traction', category: 'bodyweight', muscleGroup: 'back',
           isCustom: true, isArchived: false, usageCount: 5, createdAt: 1,
         });
+        // Nom d'un exercice repris du jeu de données exercises-dataset
+        await db.dbPutExercise({
+          id: 'perso-deadbug', name: 'Dead Bug', category: 'duration', muscleGroup: 'core',
+          isCustom: true, isArchived: true, usageCount: 2, createdAt: 2,
+        });
         await db.dbPut('profile', { id: 'catalog', version: 2, pending: [], syncedAt: 1 });
         return { count: (await db.dbGetAllExercises()).length, total: EXERCISES_SEED.length };
       }, [BENCH, SQUAT]);
-      assert.strictEqual(before.count, 84);
-      assert.strictEqual(before.total, 242);
+      assert.strictEqual(before.count, 85);
+      assert.strictEqual(before.total, 293);
 
       await page.reload();
       await page.waitForSelector('.ex-row');
 
       const exercises = await h.dbCall('dbGetAllExercises');
-      // 242 du catalogue − « Traction » (nom pris) + l'exercice personnalisé
-      assert.strictEqual(exercises.length, 242);
+      // 293 du catalogue − « Traction » et « Dead Bug » (noms pris) + les deux
+      // exercices personnalisés
+      assert.strictEqual(exercises.length, 293);
       const names = exercises.map((e) => e.name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim());
       assert.strictEqual(new Set(names).size, names.length, 'aucun doublon de nom, casse et accents ignorés');
       assert.deepStrictEqual(
         exercises.filter((e) => e.name === 'Traction').map((e) => [e.id, e.isCustom, e.usageCount]),
         [['perso-traction', true, 5]]
       );
+      assert.deepStrictEqual(
+        exercises.filter((e) => e.name === 'Dead Bug').map((e) => [e.id, e.category, e.isArchived, e.usageCount]),
+        [['perso-deadbug', 'duration', true, 2]],
+        'exercice personnalisé intact'
+      );
 
       const meta = await h.dbCall('dbGet', 'profile', 'catalog');
       assert.strictEqual(meta.version, 3);
-      assert.deepStrictEqual(meta.pending, ['ex_pullup'], 'l\'ajout bloqué sera retenté');
+      assert.deepStrictEqual([...meta.pending].sort(), ['ex_dead_bug', 'ex_pullup'], 'les ajouts bloqués seront retentés');
 
       const bench = await h.dbCall('dbGet', 'exercises', BENCH);
       assert.strictEqual(bench.usageCount, 7, 'compteur conservé');
@@ -543,7 +689,12 @@ module.exports = [
       const added = await h.dbCall('dbGet', 'exercises', 'ex_lat_pulldown_wide_grip_cable');
       assert.deepStrictEqual(
         [added.name, added.category, added.muscleGroup, added.isCustom, added.isArchived, added.usageCount],
-        ['Lat Pulldown - Wide Grip (Câble)', 'machine', 'back', false, false, 0]
+        ['Lat Pulldown - Wide Grip (Poulie)', 'machine', 'back', false, false, 0]
+      );
+      const fromDataset = await h.dbCall('dbGet', 'exercises', 'ex_seated_dip_machine');
+      assert.deepStrictEqual(
+        [fromDataset.name, fromDataset.category, fromDataset.muscleGroup, fromDataset.isCustom],
+        ['Seated Dip (Machine)', 'machine', 'triceps', false]
       );
 
       // Une synchronisation forcée ne touche toujours pas aux champs de l'utilisateur
@@ -562,7 +713,7 @@ module.exports = [
       await h.goto('profil');
       const out = await h.page.evaluate(async () => {
         const { EXERCISES_SEED, EXERCISES_SEED_VERSION } = await import('./js/data/exercises-seed.js');
-        const { EXERCISE_INSTRUCTIONS, getExerciseInstructions } = await import('./js/data/exercise-instructions.js');
+        const { loadExerciseInstructions } = await import('./js/data/exercise-instructions.js');
         const { CATEGORIES, MUSCLE_GROUPS } = await import('./js/pages/exercice-form.js');
         const { suggestMatches } = await import('./js/utils/strong-import.js');
 
@@ -572,8 +723,6 @@ module.exports = [
         for (let i = 0; i < text.length; i++) hash = ((hash * 33) ^ text.charCodeAt(i)) >>> 0;
 
         const ids = new Set(EXERCISES_SEED.map((e) => e.id));
-        const sentences = (s) => s.split(/[.!?](?:\s|$)/).filter((p) => p.trim()).length;
-        const entries = Object.entries(EXERCISE_INSTRUCTIONS);
 
         // Noms tels que Strong les exporte → id attendu dans le catalogue
         const strong = {
@@ -611,8 +760,40 @@ module.exports = [
           'Lat Pulldown (Cable)': 'ex_lat_pulldown_machine',
           'Face Pull (Cable)': 'ex_face_pull_machine',
           'Bicep Curl (Dumbbell)': 'ex_bicep_curl_dumbbell',
+          // Suffixes traduits : (Cable) → (Poulie), (Smith Machine), (Band),
+          // (Assisted), (Plate), (Stability Ball)
+          'Bench Press (Cable)': 'ex_bench_press_cable',
+          'Squat (Smith Machine)': 'ex_squat_smith',
+          'Deadlift (Smith Machine)': 'ex_deadlift_smith',
+          'Bent Over Row (Band)': 'ex_bent_over_row_band',
+          'Chest Dip (Assisted)': 'ex_chest_dip_assisted',
+          'Front Raise (Plate)': 'ex_front_raise_plate',
+          'Crunch (Stability Ball)': 'ex_crunch_stability_ball',
+          'Seated Overhead Press (Dumbbell)': 'ex_seated_overhead_press_dumbbell',
+          // Table d'équivalence : noms qui diffèrent au-delà du suffixe
+          'Pull Up': 'ex_pullup',
+          'Chin Up': 'ex_chinup',
+          'Pull Up (Assisted)': 'ex_pullup_assisted',
+          'Push Up': 'ex_pushup',
+          'Plank': 'ex_plank_duration',
+          'Running': 'ex_running_cardio',
+          'Bench Press (Dumbbell)': 'ex_dumbbell_press',
+          'Lying Leg Curl (Machine)': 'ex_leg_curl_machine',
+          'Seated Row (Cable)': 'ex_cable_row_machine',
+          'Lat Pulldown (Single Arm)': 'ex_lat_pulldown_single_arm_cable',
+          'Rowing (Machine)': 'ex_rowing_machine_cardio',
         };
         const suggested = suggestMatches(Object.keys(strong), EXERCISES_SEED);
+        // Un exercice qui porte exactement le nom importé passe avant la table
+        const own = suggestMatches(['Pull Up'], [...EXERCISES_SEED, { id: 'perso-pull', name: 'Pull Up' }]).get('Pull Up');
+        // La table ne propose pas un exercice absent de la base
+        const absent = suggestMatches(['Pull Up'], EXERCISES_SEED.filter((e) => e.id !== 'ex_pullup')).get('Pull Up');
+
+        // Instructions : fichiers de langue, et chargeur utilisé par la fiche
+        const fr = (await import('./js/data/instructions/fr.js')).default;
+        const en = (await import('./js/data/instructions/en.js')).default;
+        const okSteps = (v) => Array.isArray(v) && v.length >= 2 && v.every((s) => typeof s === 'string' && s.trim().length > 10);
+        const raw = JSON.stringify([fr, en]);
 
         return {
           version: EXERCISES_SEED_VERSION,
@@ -624,33 +805,40 @@ module.exports = [
             e.isCustom !== false || e.isArchived !== false || e.usageCount !== 0 || e.createdAt !== 0 ||
             !/^ex_[a-z0-9_]+$/.test(e.id) || e.name !== e.name.trim() || !e.name).map((e) => e.id),
           englishSuffix: EXERCISES_SEED.filter((e) =>
-            /\((Barbell|Dumbbell|Bodyweight|Cable|Band|Plate|Smith Machine|Assisted)\)/.test(e.name)).map((e) => e.name),
-          instructions: entries.length,
-          unknownInstructions: entries.filter(([id]) => !ids.has(id)).map(([id]) => id),
-          badInstructions: entries.filter(([, v]) =>
-            ![v.fr, v.en].every((s) => typeof s === 'string' && sentences(s) >= 2 && sentences(s) <= 4)).map(([id]) => id),
-          english: getExerciseInstructions('ex_squat_barbell', 'en-US').slice(0, 12),
-          french: getExerciseInstructions('ex_squat_barbell', 'fr').slice(0, 5),
-          missing: getExerciseInstructions('ex_inconnu', 'fr'),
+            /\((Barbell|Dumbbell|Bodyweight|Cable|Câble|Band|Plate|Smith Machine|Assisted|Stability Ball)\)/.test(e.name)).map((e) => e.name),
+          instructions: Object.keys(fr).length,
+          unknownInstructions: Object.keys(fr).filter((id) => !ids.has(id)),
+          sameKeys: JSON.stringify(Object.keys(fr)) === JSON.stringify(Object.keys(en)),
+          badInstructions: Object.keys(fr).filter((id) => !okSteps(fr[id]) || !okSteps(en[id])),
+          media: /\.gif|\.png|\.jpe?g|https?:|gym visual/i.test(raw),
+          english: (await loadExerciseInstructions('ex_squat_barbell', 'en-US'))[0],
+          french: (await loadExerciseInstructions('ex_squat_barbell', 'fr'))[0],
+          missing: await loadExerciseInstructions('ex_inconnu', 'fr'),
           strongMisses: Object.entries(strong).filter(([name, id]) => suggested.get(name) !== id)
             .map(([name]) => `${name} → ${suggested.get(name)}`),
+          own,
+          absent,
         };
       });
 
       assert.strictEqual(out.version, 3);
-      assert.strictEqual(out.total, 242);
+      assert.strictEqual(out.total, 293);
       assert.strictEqual(out.original, '83-d31f8652', 'les 83 exercices d\'origine : mêmes ids, noms, catégories');
       assert.deepStrictEqual(out.badCategory, []);
       assert.deepStrictEqual(out.badMuscle, []);
       assert.deepStrictEqual(out.badShape, []);
       assert.deepStrictEqual(out.englishSuffix, [], 'suffixes de matériel en français');
-      assert.ok(out.instructions >= 70, `${out.instructions} exercices ont des instructions`);
+      assert.ok(out.instructions >= 240, `${out.instructions} exercices ont des instructions`);
       assert.deepStrictEqual(out.unknownInstructions, []);
-      assert.deepStrictEqual(out.badInstructions, [], 'deux à quatre phrases, en français et en anglais');
-      assert.strictEqual(out.english, 'Rest the bar');
-      assert.strictEqual(out.french, 'Barre');
-      assert.strictEqual(out.missing, '');
-      assert.deepStrictEqual(out.strongMisses, [], 'noms Strong reconnus sans table supplémentaire');
+      assert.strictEqual(out.sameKeys, true, 'mêmes exercices en français et en anglais');
+      assert.deepStrictEqual(out.badInstructions, [], 'au moins deux étapes, en français et en anglais');
+      assert.strictEqual(out.media, false, 'aucune image, animation ni lien du jeu de données');
+      assert.strictEqual(out.english, 'Stand with your feet shoulder-width apart, toes slightly turned out.');
+      assert.strictEqual(out.french, 'Tiens-toi debout, les pieds écartés à la largeur des épaules, les orteils légèrement tournés vers l\'extérieur.');
+      assert.deepStrictEqual(out.missing, []);
+      assert.deepStrictEqual(out.strongMisses, [], 'noms Strong reconnus');
+      assert.strictEqual(out.own, 'perso-pull');
+      assert.strictEqual(out.absent, null);
     },
   },
 

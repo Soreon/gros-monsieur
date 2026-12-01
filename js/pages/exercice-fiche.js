@@ -5,13 +5,14 @@
 // Affichée par js/pages/exercices.js quand la route porte un id d'exercice.
 // Sous l'en-tête (nom, catégorie, partie du corps), quatre onglets comme dans
 // Strong :
-//   - À propos   : note personnelle, instructions (js/data/exercise-instructions.js),
-//                  durées de repos de l'exercice, actions (modifier, archiver,
-//                  supprimer) ;
+//   - À propos   : note personnelle, instructions pas à pas (chargées à la
+//                  demande par js/data/exercise-instructions.js), durées de
+//                  repos de l'exercice, actions (modifier, archiver, supprimer) ;
 //   - Historique : les séances où l'exercice a été pratiqué, la plus récente
 //                  d'abord ; chaque séance mène à son détail (#historique/<id>) ;
 //   - Graphiques : une courbe par mesure (1RM estimé, poids max, volume de la
-//                  séance, répétitions max, durée max), sur une période au choix ;
+//                  séance, répétitions max, durée max, distance max), sur une
+//                  période au choix ;
 //   - Records    : records par type, historique des records, tableau des
 //                  meilleures performances de 1 à 12 répétitions, totaux.
 //
@@ -19,12 +20,17 @@
 // (fonction pure, testée sur un jeu de séances connu). Les règles sont celles
 // de js/utils/stats.js : une séance compte si l'exercice y a au moins une série
 // cochée qui n'est pas une ligne de minuteur (même règle que `usageCount`) ;
-// une série entre dans les records de charge si isScoringSet() l'accepte. Les
-// marques de record de l'historique viennent de `set.isPR`, tenu à jour par
-// recomputeDerived() : la fiche et l'onglet Historique marquent les mêmes séries.
+// une série entre dans les records et les totaux si isScoringSet() l'accepte
+// pour la catégorie de l'exercice (échauffements exclus). Les marques de record
+// de l'historique viennent de `set.isPR`, tenu à jour par recomputeDerived() :
+// la fiche et l'onglet Historique marquent les mêmes séries.
 //
-// Les séries sans charge (poids du corps, durée) ne font pas planter la fiche :
-// elles sont listées, et donnent des records de répétitions ou de durée.
+// Catégorie de l'exercice (js/utils/set-fields.js) : elle décide des records,
+// des courbes et de l'affichage des séries — charge (1RM, poids, volume,
+// répétitions, tableau 1 à 12), poids du corps (répétitions, lest, volume du
+// lest), assisté et répétitions seules (répétitions), durée (durée), cardio
+// (distance, durée). Les séries s'affichent par formatSet() : « 60 kg × 8 »,
+// « +10 kg × 8 », « −20 kg × 8 », « 12 réps », « 1:30 », « 5 km en 25:00 ».
 //
 // Retour : la fiche est une route. Le bouton retour du téléphone passe par le
 // routeur ; le bouton « ← » de l'écran fait la même chose quand on vient de la
@@ -41,7 +47,6 @@ import {
   formatNumber,
   formatDate,
   formatDateShort,
-  formatDuration,
 } from '../utils/helpers.js';
 import { dbGet, dbGetAllSessions } from '../db.js';
 import { navigate } from '../router.js';
@@ -51,11 +56,20 @@ import { showToast } from '../components/toast.js';
 import {
   isScoringSet,
   setEstimated1RM,
+  setVolume,
   computeBestSet,
   hasCompletedSet,
   sortChronologically,
 } from '../utils/stats.js';
-import { getExerciseInstructions } from '../data/exercise-instructions.js';
+import {
+  fieldMode,
+  fieldValue,
+  formatSet,
+  formatClock,
+  setTypeAbbr,
+  isNumberedSet,
+} from '../utils/set-fields.js';
+import { loadExerciseInstructions, instructionLang } from '../data/exercise-instructions.js';
 import {
   REST_KINDS,
   NOTE_MAX_LENGTH,
@@ -74,8 +88,30 @@ const HISTORY_PAGE = 20;
 /** Onglets de la fiche, dans l'ordre d'affichage. */
 const TABS = ['about', 'history', 'charts', 'records'];
 
-/** Types de record, dans l'ordre d'affichage. */
-export const RECORD_TYPES = ['e1rm', 'weight', 'volume', 'reps', 'duration'];
+/** Types de record (et de courbe), tous modes confondus. */
+export const RECORD_TYPES = ['e1rm', 'weight', 'volume', 'reps', 'duration', 'distance'];
+
+/**
+ * Types retenus selon le mode de saisie de la catégorie (fieldMode), dans
+ * l'ordre d'affichage. En mode poids du corps, `weight` est le lest.
+ */
+const MODE_TYPES = {
+  weight:     ['e1rm', 'weight', 'volume', 'reps'],
+  bodyweight: ['reps', 'weight', 'volume'],
+  assisted:   ['reps'],
+  reps:       ['reps'],
+  duration:   ['duration'],
+  cardio:     ['distance', 'duration'],
+};
+
+/**
+ * Types de record et de courbe d'une catégorie d'exercice.
+ * @param {string} [category]
+ * @returns {string[]}
+ */
+export function recordTypesFor(category) {
+  return MODE_TYPES[fieldMode(category)];
+}
 
 /** Le tableau des meilleures performances va de 1 à REP_MAX_ROWS répétitions. */
 const REP_MAX_ROWS = 12;
@@ -140,51 +176,62 @@ export function computeLastPerformed(sessions) {
  *
  * @param {string}   exerciseId
  * @param {object[]} sessions - toutes les séances (ordre quelconque)
+ * @param {string}   [category] - catégorie de l'exercice (« charge » par défaut)
  * @returns {{
+ *   types: string[],
  *   entries: { session: object, sets: object[], bestSet: object|null, notes: string[] }[],
  *   lastTime: number|null,
  *   records: Record<string, RecordMark|null>,
  *   recordHistory: Record<string, RecordMark[]>,
  *   repMaxes: { reps: number, best: RecordMark|null, predicted: number }[],
- *   totals: { sessions: number, sets: number, reps: number, volume: number },
+ *   totals: { sessions: number, sets: number, reps: number, volume: number,
+ *             duration: number, distance: number },
  *   series: Record<string, { x: number, y: number }[]>,
  * }}
  *
- * RecordMark = { value, weight, reps, duration, date, sessionId }
+ * RecordMark = { value, weight, reps, duration, distance, date, sessionId }
  *
+ *  - types : les types de record et de courbe de la catégorie (recordTypesFor).
  *  - entries : une entrée par séance où l'exercice a été pratiqué, dans l'ordre
  *    chronologique ; `sets` réunit les séries de tous les blocs de l'exercice
  *    dans la séance, sans les minuteurs.
- *  - records : la série qui détient chaque record (clés de RECORD_TYPES) :
+ *  - records : la série qui détient chaque record (clés de RECORD_TYPES, null
+ *    hors de `types`) :
  *      e1rm     meilleur 1RM estimé (la plus ancienne en cas d'égalité)
- *      weight   charge la plus lourde (à charge égale, le plus de répétitions)
- *      volume   plus grand volume sur une série (poids × répétitions)
+ *      weight   charge la plus lourde, ou lest le plus lourd (à valeur égale,
+ *               le plus de répétitions)
+ *      volume   plus grand volume sur une série (poids ou lest × répétitions)
  *      reps     plus grand nombre de répétitions sur une série
- *      duration plus longue durée (séries sans charge ni répétitions chiffrées)
+ *      duration plus longue durée
+ *      distance plus longue distance
  *  - recordHistory : pour chaque type, les séances où le record a été battu
  *    (strictement), dans l'ordre chronologique ; une séance qui le bat
  *    plusieurs fois n'apparaît qu'une fois, avec sa meilleure valeur.
- *  - repMaxes : pour n = 1 à 12, `best` est la série la plus lourde d'AU MOINS
- *    n répétitions (une série de 8 à 85 kg prouve aussi 85 kg pour 5), et
- *    `predicted` la charge estimée pour n répétitions d'après le meilleur 1RM.
- *  - totals : séances, séries comptées, répétitions et volume cumulés.
- *  - series : un point par séance (x = date) — meilleur 1RM estimé, poids max,
- *    volume de la séance, répétitions max, durée max.
+ *  - repMaxes (exercices à charge seulement, sinon vide) : pour n = 1 à 12,
+ *    `best` est la série la plus lourde d'AU MOINS n répétitions (une série de
+ *    8 à 85 kg prouve aussi 85 kg pour 5), et `predicted` la charge estimée
+ *    pour n répétitions d'après le meilleur 1RM.
+ *  - totals : séances, séries comptées, répétitions, volume, durée et
+ *    distance cumulés.
+ *  - series : un point par séance (x = date) pour chaque type — volume de la
+ *    séance pour `volume`, valeur maximale de la séance pour les autres.
  *
- * Une série « compte » pour les charges si isScoringSet() l'accepte ; pour les
- * répétitions et les totaux de séries, une série cochée sans charge compte
- * aussi (poids du corps).
+ * Une série compte si isScoringSet(set, category) l'accepte : cochée, ni
+ * minuteur ni échauffement, et renseignée comme sa catégorie l'exige.
  */
-export function computeExerciseStats(exerciseId, sessions) {
-  const byType = () => Object.fromEntries(RECORD_TYPES.map((type) => [type, null]));
+export function computeExerciseStats(exerciseId, sessions, category) {
+  const mode  = fieldMode(category);
+  const types = MODE_TYPES[mode];
+  const byType = (make) => Object.fromEntries(RECORD_TYPES.map((type) => [type, make()]));
   const stats = {
+    types,
     entries: [],
     lastTime: null,
-    records: byType(),
-    recordHistory: Object.fromEntries(RECORD_TYPES.map((type) => [type, []])),
+    records: byType(() => null),
+    recordHistory: byType(() => []),
     repMaxes: [],
-    totals: { sessions: 0, sets: 0, reps: 0, volume: 0 },
-    series: Object.fromEntries(RECORD_TYPES.map((type) => [type, []])),
+    totals: { sessions: 0, sets: 0, reps: 0, volume: 0, duration: 0, distance: 0 },
+    series: byType(() => []),
   };
   const bestAtReps = new Array(REP_MAX_ROWS + 1).fill(null); // index = nombre de répétitions
 
@@ -199,7 +246,7 @@ export function computeExerciseStats(exerciseId, sessions) {
     if (!hasCompletedSet(sets)) continue;
 
     const date = session.startTime;
-    const day  = { e1rm: 0, weight: 0, volume: 0, reps: 0, duration: 0 };
+    const day  = byType(() => 0);
 
     /** Propose une valeur comme record du type ; tient l'historique des records. */
     const offer = (type, value, mark) => {
@@ -223,55 +270,56 @@ export function computeExerciseStats(exerciseId, sessions) {
     };
 
     for (const set of sets) {
-      if (!set.completed) continue;
-      const weight   = Number(set.weight) || 0;
-      const reps     = Number(set.reps) || 0;
-      const duration = Number(set.duration) || 0;
-      const scoring  = isScoringSet(set);
-      // Une série avec charge que la règle de calcul écarte ne compte nulle part.
-      if (!scoring && weight > 0) continue;
+      if (!isScoringSet(set, category)) continue;
+      const mark = {
+        weight:   fieldValue(set, 'weight'),
+        reps:     fieldValue(set, 'reps'),
+        duration: fieldValue(set, 'duration'),
+        distance: fieldValue(set, 'distance'),
+      };
+      const volume = setVolume(set, category);
+      // Valeur de la série pour chaque type de record (seuls ceux de la
+      // catégorie sont retenus, voir MODE_TYPES)
+      const values = {
+        e1rm:     setEstimated1RM(set),
+        weight:   mark.weight,
+        volume,
+        reps:     mark.reps,
+        duration: mark.duration,
+        distance: mark.distance,
+      };
 
-      const mark = { weight, reps, duration };
       stats.totals.sets++;
-      if (reps > 0) stats.totals.reps += reps;
+      stats.totals.reps     += mark.reps;
+      stats.totals.duration += mark.duration;
+      stats.totals.distance += mark.distance;
+      stats.totals.volume   += volume;
+      day.volume            += volume;
 
-      if (scoring) {
-        const e1rm   = setEstimated1RM(set);
-        const volume = weight * reps;
-        stats.totals.volume += volume;
-        day.volume += volume;
-        day.e1rm    = Math.max(day.e1rm, e1rm);
-        day.weight  = Math.max(day.weight, weight);
-        offer('e1rm', e1rm, mark);
-        offer('weight', weight, mark);
-        offer('volume', volume, mark);
-
-        for (let n = 1; n <= Math.min(Math.floor(reps), REP_MAX_ROWS); n++) {
-          const held = bestAtReps[n];
-          if (!held || weight > held.weight || (weight === held.weight && reps > held.reps)) {
-            bestAtReps[n] = { ...mark, value: weight, date, sessionId: session.id };
-          }
-        }
-      } else if (duration > 0 && !(reps > 0)) {
-        day.duration = Math.max(day.duration, duration);
-        offer('duration', duration, mark);
+      for (const type of types) {
+        if (type !== 'volume') day[type] = Math.max(day[type], values[type]);
+        offer(type, values[type], mark);
       }
 
-      if (reps > 0) {
-        day.reps = Math.max(day.reps, reps);
-        offer('reps', reps, mark);
+      if (mode === 'weight') {
+        for (let n = 1; n <= Math.min(Math.floor(mark.reps), REP_MAX_ROWS); n++) {
+          const held = bestAtReps[n];
+          if (!held || mark.weight > held.weight || (mark.weight === held.weight && mark.reps > held.reps)) {
+            bestAtReps[n] = { ...mark, value: mark.weight, date, sessionId: session.id };
+          }
+        }
       }
     }
 
     day.volume = Math.round(day.volume * 10) / 10;
-    for (const type of RECORD_TYPES) {
+    for (const type of types) {
       if (day[type] > 0) stats.series[type].push({ x: date, y: day[type] });
     }
 
     stats.entries.push({
       session,
       sets,
-      bestSet: computeBestSet(sets),
+      bestSet: computeBestSet(sets, category),
       notes: blocks.map((block) => block.note).filter(Boolean),
     });
     stats.lastTime = date;
@@ -279,10 +327,13 @@ export function computeExerciseStats(exerciseId, sessions) {
 
   stats.totals.sessions = stats.entries.length;
   stats.totals.volume   = Math.round(stats.totals.volume * 10) / 10;
+  stats.totals.distance = Math.round(stats.totals.distance * 100) / 100;
 
-  const bestE1rm = stats.records.e1rm?.value ?? 0;
-  for (let n = 1; n <= REP_MAX_ROWS; n++) {
-    stats.repMaxes.push({ reps: n, best: bestAtReps[n], predicted: predictRepMax(bestE1rm, n) });
+  if (mode === 'weight') {
+    const bestE1rm = stats.records.e1rm?.value ?? 0;
+    for (let n = 1; n <= REP_MAX_ROWS; n++) {
+      stats.repMaxes.push({ reps: n, best: bestAtReps[n], predicted: predictRepMax(bestE1rm, n) });
+    }
   }
 
   return stats;
@@ -290,34 +341,32 @@ export function computeExerciseStats(exerciseId, sessions) {
 
 // ── Formatage ────────────────────────────────────────────────────────────────
 
-/** « 80 kg × 8 », « 12 rép. » (sans charge), « 1m 30s » (durée), ou « — ». */
-function setValueText(set) {
-  const weight   = Number(set.weight) || 0;
-  const reps     = Number(set.reps) || 0;
-  const duration = Number(set.duration) || 0;
-  if (weight > 0) return `${formatWeight(weight)} × ${formatNumber(reps)}`;
-  if (reps > 0) return `${formatNumber(reps)} ${t('unit.reps')}`;
-  if (duration > 0) return formatDuration(duration, true);
-  return '—';
-}
-
-/** Valeur d'un record ou d'un point de courbe, selon son type. */
-function formatByType(type, value) {
-  if (type === 'reps') return `${formatNumber(value)} ${t('unit.reps')}`;
-  if (type === 'duration') return formatDuration(value, true);
-  return formatWeight(value);
+/** Valeur d'un record, d'un point de courbe ou d'un total, selon son type. */
+function formatByType(type, value, mode = 'weight') {
+  switch (type) {
+    case 'reps':     return tn('set.reps', value, { n: formatNumber(value) });
+    case 'duration': return formatClock(value);
+    case 'distance': return `${formatNumber(value)} ${t('set.unit_km')}`;
+    case 'weight':   return mode === 'bodyweight' ? `+${formatWeight(value)}` : formatWeight(value);
+    default:         return formatWeight(value);
+  }
 }
 
 /** Série à l'origine d'un record : « 85 kg × 8 », « × 1 », « 40 kg »… ('' si sans objet). */
-function recordDetail(type, mark) {
+function recordDetail(type, mark, category) {
+  const mode = fieldMode(category);
   switch (type) {
     case 'e1rm':
     case 'volume':
-      return `${formatWeight(mark.weight)} × ${formatNumber(mark.reps)}`;
+      return formatSet(mark, category);
     case 'weight':
       return `× ${formatNumber(mark.reps)}`;
     case 'reps':
-      return mark.weight > 0 ? formatWeight(mark.weight) : '';
+      return mark.weight > 0 && (mode === 'weight' || mode === 'bodyweight') ? formatSet(mark, category) : '';
+    case 'distance':
+      return mark.duration > 0 ? formatClock(mark.duration) : '';
+    case 'duration':
+      return mode === 'cardio' && mark.distance > 0 ? formatByType('distance', mark.distance) : '';
     default:
       return '';
   }
@@ -362,7 +411,6 @@ function periodStart(period, now = Date.now()) {
   return d.getTime();
 }
 
-const SET_TYPE_ABBR  = { warmup: 'W', drop: 'D', failure: 'F' };
 const SET_TYPE_LABEL = {
   warmup:  'session.set_type_warmup',
   drop:    'session.set_type_drop',
@@ -375,10 +423,13 @@ const RECORD_LABEL = {
   volume:   'exercises.rec_volume',
   reps:     'exercises.rec_reps',
   duration: 'exercises.rec_duration',
+  distance: 'exercises.rec_distance',
 };
 
 /** `data-record` des tuiles (noms historiques conservés pour e1rm et heaviest). */
-const RECORD_TILE_ID = { e1rm: 'e1rm', weight: 'heaviest', volume: 'volume', reps: 'reps', duration: 'duration' };
+const RECORD_TILE_ID = {
+  e1rm: 'e1rm', weight: 'heaviest', volume: 'volume', reps: 'reps', duration: 'duration', distance: 'distance',
+};
 
 const CHART_LABEL = {
   e1rm:     'exercises.chart_e1rm',
@@ -386,7 +437,11 @@ const CHART_LABEL = {
   volume:   'exercises.chart_volume',
   reps:     'exercises.chart_reps',
   duration: 'exercises.chart_duration',
+  distance: 'exercises.chart_distance',
 };
+
+/** Libellés propres au poids du corps : `weight` y est le lest. */
+const ADDED_LABEL = { record: 'exercises.rec_added', chart: 'exercises.chart_added', short: 'exercises.rec_short_added' };
 
 const REST_LABEL = {
   work:   'exercises.rest_work',
@@ -415,6 +470,7 @@ export default class ExerciceFiche {
     this._tab          = lastTab.id === id && TABS.includes(lastTab.tab) ? lastTab.tab : 'about';
     this._period       = 'all';
     this._recordType   = null; // type affiché dans l'historique des records
+    this._instructions = null; // { id, lang, steps } une fois chargées
 
     this._noteTimer   = null;  // enregistrement différé de la note
     this._noteDirty   = false;
@@ -438,10 +494,11 @@ export default class ExerciceFiche {
     if (this._destroyed || token !== this._renderToken) return;
 
     this._exercise = exercise ?? null;
-    this._stats    = exercise ? computeExerciseStats(this._id, sessions) : null;
+    this._stats    = exercise ? computeExerciseStats(this._id, sessions, exercise.category) : null;
 
     this.container.innerHTML = exercise ? this._html() : this._notFoundHtml();
     this._bindEvents();
+    if (exercise && this._tab === 'about') this._fillInstructions();
   }
 
   /** Relit la base et redessine la fiche (après une modification, une fin de séance). */
@@ -567,7 +624,6 @@ export default class ExerciceFiche {
     const ex       = this._exercise;
     const isCustom = ex.isCustom === true;
     const archived = ex.isArchived === true;
-    const instructions = getExerciseInstructions(ex.id, getLocale());
 
     const action = (name, icon, label, cls = 'btn--secondary') => `
       <button type="button" class="btn ${cls} ex-fiche__action" data-action="${name}">
@@ -590,11 +646,8 @@ export default class ExerciceFiche {
         <p class="ex-fiche__note-status" id="ex-fiche-note-status" role="status"></p>
       </section>
 
-      ${instructions ? `
-        <section class="ex-fiche__section" id="ex-fiche-instructions">
-          <h2 class="section-title">${escapeHtml(t('exercises.instructions'))}</h2>
-          <p class="ex-fiche__text">${escapeHtml(instructions)}</p>
-        </section>` : ''}
+      ${isCustom ? '' : `
+        <section class="ex-fiche__section" id="ex-fiche-instructions" hidden>${this._instructionsHtml()}</section>`}
 
       <section class="ex-fiche__section" id="ex-fiche-rest">${this._restHtml()}</section>
 
@@ -609,6 +662,36 @@ export default class ExerciceFiche {
         </div>
         ${hints.map((hint) => `<p class="ex-fiche__hint">${escapeHtml(hint)}</p>`).join('')}
       </section>`;
+  }
+
+  /** Contenu de la rubrique « Instructions » une fois les étapes chargées ('' sinon). */
+  _instructionsHtml() {
+    const steps = this._instructions?.id === this._id ? this._instructions.steps : [];
+    if (steps.length === 0) return '';
+    return `
+      <h2 class="section-title">${escapeHtml(t('exercises.instructions'))}</h2>
+      <ol class="ex-steps">
+        ${steps.map((step) => `<li class="ex-steps__item">${escapeHtml(step)}</li>`).join('')}
+      </ol>`;
+  }
+
+  /**
+   * Charge les étapes de l'exercice (import dynamique du fichier de la langue,
+   * une fois par langue) puis remplit la rubrique, si l'onglet « À propos »
+   * est toujours affiché. Rien ne s'affiche pour un exercice sans instructions.
+   */
+  async _fillInstructions() {
+    if (!this._exercise || this._exercise.isCustom === true) return;
+    const lang = instructionLang(getLocale());
+    if (this._instructions?.id !== this._id || this._instructions.lang !== lang) {
+      const steps = await loadExerciseInstructions(this._id, lang);
+      if (this._destroyed) return;
+      this._instructions = { id: this._id, lang, steps };
+    }
+    const section = document.getElementById('ex-fiche-instructions');
+    if (!section || !this.container.contains(section)) return;
+    section.innerHTML = this._instructionsHtml();
+    section.hidden = this._instructions.steps.length === 0;
   }
 
   /** Libellé d'une durée de repos de l'exercice : « 2:00 », « Aucun », « Par défaut ». */
@@ -658,10 +741,12 @@ export default class ExerciceFiche {
   }
 
   _sessionHtml({ session, sets, bestSet, notes }) {
+    const category = this._exercise?.category;
+    const weightMode = fieldMode(category) === 'weight';
     let number = 0; // les séries normales sont numérotées, les autres portent leur lettre
     const rows = sets.map((set) => {
-      const abbr = SET_TYPE_ABBR[set.type];
-      const typeLabel = abbr ? t(SET_TYPE_LABEL[set.type]) : '';
+      const abbr = isNumberedSet(set) ? '' : setTypeAbbr(set.type);
+      const typeLabel = abbr && SET_TYPE_LABEL[set.type] ? t(SET_TYPE_LABEL[set.type]) : '';
       const typeHtml = abbr
         ? `<span class="ex-set__type ex-set__type--${escapeHtml(set.type)}" title="${escapeHtml(typeLabel)}">
              <span aria-hidden="true">${abbr}</span><span class="sr-only">${escapeHtml(typeLabel)}</span>
@@ -669,7 +754,7 @@ export default class ExerciceFiche {
         : `<span class="ex-set__type">${++number}</span>`;
 
       const isPR = set.isPR === true && set.completed;
-      const e1rm = setEstimated1RM(set);
+      const e1rm = weightMode ? setEstimated1RM(set) : 0;
       const mark = isPR
         ? `<span class="ex-set__pr"><i class="fa-solid fa-trophy" aria-hidden="true"></i> ${escapeHtml(t('exercises.detail_pr'))}</span>`
         : set.completed
@@ -679,7 +764,7 @@ export default class ExerciceFiche {
       return `
         <li class="ex-set${isPR ? ' ex-set--pr' : ''}${set.completed ? '' : ' ex-set--incomplete'}">
           ${typeHtml}
-          <span class="ex-set__value">${escapeHtml(setValueText(set))}</span>
+          <span class="ex-set__value">${escapeHtml(formatSet(set, category) || '—')}</span>
           ${mark}
           ${e1rm > 0 ? `<span class="ex-set__e1rm">${escapeHtml(t('exercises.set_e1rm', { v: formatNumber(e1rm) }))}</span>` : ''}
         </li>`;
@@ -697,7 +782,9 @@ export default class ExerciceFiche {
             ${session.name ? `<span class="ex-session__name">${escapeHtml(session.name)}</span>` : ''}
           </span>
           ${bestSet
-            ? `<span class="ex-session__e1rm">${escapeHtml(t('exercises.detail_session_e1rm', { v: formatWeight(bestSet.estimated1RM) }))}</span>`
+            ? `<span class="ex-session__e1rm">${escapeHtml(weightMode
+                ? t('exercises.detail_session_e1rm', { v: formatWeight(bestSet.estimated1RM) })
+                : t('exercises.detail_session_best', { v: formatSet(bestSet, category) }))}</span>`
             : ''}
           <i class="fa-solid fa-chevron-right ex-session__arrow" aria-hidden="true"></i>
         </button>
@@ -721,9 +808,10 @@ export default class ExerciceFiche {
 
   _chartsHtml() {
     const { series } = this._stats;
+    const mode = fieldMode(this._exercise.category);
     // Une courbe demande deux séances : les mesures qui n'en ont pas assez sur
     // tout l'historique ne sont pas proposées.
-    const types = RECORD_TYPES.filter((type) => series[type].length >= 2);
+    const types = this._stats.types.filter((type) => series[type].length >= 2);
     if (types.length === 0) {
       return `
         <section class="ex-fiche__section">
@@ -734,16 +822,16 @@ export default class ExerciceFiche {
     const from = periodStart(this._period);
     const charts = types.map((type) => {
       const points = series[type].filter((p) => p.x >= from);
-      const title  = t(CHART_LABEL[type]);
+      const title  = this._typeLabel(type, 'chart');
       const body = points.length >= 2
         ? `<div class="ex-chart" data-chart="${type}">${lineChart(points, {
             height:      150,
-            formatValue: (v) => formatByType(type, v),
-            formatTick:  (v) => (type === 'duration' ? formatDuration(v, true) : formatNumber(v)),
+            formatValue: (v) => formatByType(type, v, mode),
+            formatTick:  (v) => (type === 'duration' ? formatClock(v) : formatNumber(v)),
             ariaLabel:   tn('exercises.chart_aria', points.length, {
               title,
-              first: formatByType(type, points[0].y),
-              last:  formatByType(type, points[points.length - 1].y),
+              first: formatByType(type, points[0].y, mode),
+              last:  formatByType(type, points[points.length - 1].y, mode),
             }),
           })}</div>`
         : `<p class="ex-fiche__hint ex-fiche__hint--box" data-chart-empty="${type}">${escapeHtml(t('exercises.chart_period_empty'))}</p>`;
@@ -769,7 +857,9 @@ export default class ExerciceFiche {
   // ── Onglet « Records » ───────────────────────────────────────────────────────
 
   _recordsHtml() {
-    const { records, recordHistory, repMaxes, totals, lastTime } = this._stats;
+    const { types, records, recordHistory, repMaxes, totals, lastTime } = this._stats;
+    const category = this._exercise.category;
+    const mode     = fieldMode(category);
 
     const tile = (id, label, value, sub = '', wide = false) => `
       <div class="ex-record${wide ? ' ex-record--wide' : ''}" data-record="${id}">
@@ -778,15 +868,15 @@ export default class ExerciceFiche {
         ${sub ? `<dd class="ex-record__sub">${escapeHtml(sub)}</dd>` : ''}
       </div>`;
 
-    const held = RECORD_TYPES.filter((type) => records[type]);
+    const held = types.filter((type) => records[type]);
     const recordTiles = held.map((type) => {
       const mark = records[type];
-      const sub  = [recordDetail(type, mark), formatDateShort(mark.date)].filter(Boolean).join(' · ');
-      return tile(RECORD_TILE_ID[type], t(RECORD_LABEL[type]), formatByType(type, mark.value), sub);
+      const sub  = [recordDetail(type, mark, category), formatDateShort(mark.date)].filter(Boolean).join(' · ');
+      return tile(RECORD_TILE_ID[type], this._typeLabel(type, 'record'), formatByType(type, mark.value, mode), sub);
     });
 
     // Historique des records : un type à la fois
-    const withHistory = RECORD_TYPES.filter((type) => recordHistory[type].length > 0);
+    const withHistory = types.filter((type) => recordHistory[type].length > 0);
     if (!withHistory.includes(this._recordType)) this._recordType = withHistory[0] ?? null;
     const type = this._recordType;
     const historyHtml = type ? `
@@ -795,21 +885,21 @@ export default class ExerciceFiche {
         ${withHistory.length > 1 ? this._segmentHtml({
           action:  'fiche-rec-type',
           label:   t('exercises.rec_history_aria'),
-          options: withHistory.map((value) => ({ value, label: t(`exercises.rec_short_${value}`) })),
+          options: withHistory.map((value) => ({ value, label: this._typeLabel(value, 'short') })),
           current: type,
         }) : ''}
         <ol class="ex-rec-list" data-rec-type="${type}">
           ${[...recordHistory[type]].reverse().map((mark) => `
             <li class="ex-rec-row">
               <span class="ex-rec-row__date">${escapeHtml(formatDateShort(mark.date))}</span>
-              <span class="ex-rec-row__detail">${escapeHtml(recordDetail(type, mark))}</span>
-              <span class="ex-rec-row__value">${escapeHtml(formatByType(type, mark.value))}</span>
+              <span class="ex-rec-row__detail">${escapeHtml(recordDetail(type, mark, category))}</span>
+              <span class="ex-rec-row__value">${escapeHtml(formatByType(type, mark.value, mode))}</span>
             </li>`).join('')}
         </ol>
       </section>` : '';
 
     // Tableau 1 à 12 répétitions : seulement pour un exercice avec charge
-    const rmHtml = records.e1rm ? `
+    const rmHtml = records.e1rm && repMaxes.length ? `
       <section class="ex-fiche__section" id="ex-fiche-rm">
         <h2 class="section-title">${escapeHtml(t('exercises.rm_title'))}</h2>
         <div class="ex-rm-wrap">
@@ -842,6 +932,8 @@ export default class ExerciceFiche {
       tile('sets', t('exercises.total_sets'), formatNumber(totals.sets)),
       totals.reps > 0 ? tile('total-reps', t('exercises.total_reps'), formatNumber(totals.reps)) : '',
       totals.volume > 0 ? tile('total-volume', t('exercises.total_volume'), formatWeight(Math.round(totals.volume))) : '',
+      totals.duration > 0 ? tile('total-duration', t('exercises.total_duration'), formatClock(totals.duration)) : '',
+      totals.distance > 0 ? tile('total-distance', t('exercises.total_distance'), formatByType('distance', totals.distance)) : '',
       tile('last', t('exercises.detail_last'), relativeDay(lastTime), formatDate(lastTime), true),
     ];
 
@@ -857,6 +949,18 @@ export default class ExerciceFiche {
         <h2 class="section-title">${escapeHtml(t('exercises.totals'))}</h2>
         <dl class="ex-records">${totalTiles.join('')}</dl>
       </section>`;
+  }
+
+  /**
+   * Libellé d'un type de record : tuile (« record »), courbe (« chart ») ou
+   * bouton de l'historique des records (« short »). En poids du corps, le
+   * poids est le lest : « Lest max ».
+   */
+  _typeLabel(type, kind) {
+    if (type === 'weight' && fieldMode(this._exercise?.category) === 'bodyweight') return t(ADDED_LABEL[kind]);
+    if (kind === 'chart') return t(CHART_LABEL[type]);
+    if (kind === 'short') return t(`exercises.rec_short_${type}`);
+    return t(RECORD_LABEL[type]);
   }
 
   // ── Écouteurs ────────────────────────────────────────────────────────────────
@@ -973,6 +1077,7 @@ export default class ExerciceFiche {
   _renderPanel() {
     const panel = document.getElementById('ex-fiche-panel');
     if (panel && this._exercise) panel.innerHTML = this._panelHtml();
+    if (this._tab === 'about') this._fillInstructions();
   }
 
   // ── Note ─────────────────────────────────────────────────────────────────────

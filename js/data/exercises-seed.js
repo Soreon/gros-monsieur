@@ -6,9 +6,9 @@
  * Règles :
  *  - Un `id` ne change JAMAIS : les séances et les routines s'y réfèrent.
  *  - Le suffixe entre parenthèses désigne le matériel ou la variante, en
- *    français et au singulier : (Barre), (Haltère), (Machine), (Câble),
- *    (Barre guidée), (Élastique), (Disque), (Poids corporel), (Cardio),
- *    (Durée)…
+ *    français et au singulier : (Barre), (Haltère), (Machine), (Poulie),
+ *    (Barre guidée), (Kettlebell), (Élastique), (Disque), (Ballon),
+ *    (Poids corporel), (Assisté), (Cardio), (Durée)…
  *  - Toute modification (ajout, renommage, changement de catégorie) doit
  *    s'accompagner d'une incrémentation de EXERCISES_SEED_VERSION : c'est ce
  *    numéro qui déclenche la mise à jour chez les utilisateurs existants.
@@ -23,13 +23,16 @@
  *  1 — catalogue d'origine (suffixes mêlant anglais et français)
  *  2 — suffixes de matériel harmonisés en français : (Barbell) → (Barre),
  *      (Haltères) → (Haltère)
- *  3 — 159 exercices ajoutés (242 au total) pour approcher le catalogue de
- *      Strong ; aucun exercice existant n'est renommé ni retiré. Nouveaux
- *      suffixes de matériel : (Câble), (Barre guidée), (Kettlebell),
- *      (Élastique), (Disque), (Assisté) / (Assistée).
+ *  3 — 210 exercices ajoutés (293 au total) pour approcher le catalogue de
+ *      Strong (environ 290), dont 51 exercices courants du jeu de données
+ *      exercises-dataset ; aucun exercice existant n'est renommé ni retiré.
+ *      Nouveaux suffixes de matériel : (Poulie), (Barre guidée), (Kettlebell),
+ *      (Élastique), (Disque), (Ballon), (Assisté) / (Assistée).
  *
  * Les instructions d'exécution ne sont pas dans ce catalogue (elles ne sont
  * pas recopiées en base) : voir js/data/exercise-instructions.js.
+ * Les noms d'exercice de Strong qui diffèrent d'ici (« Pull Up » → Traction)
+ * sont rapprochés par la table d'équivalence de js/utils/strong-import.js.
  */
 export const EXERCISES_SEED_VERSION = 3;
 
@@ -888,8 +891,8 @@ export const EXERCISES_SEED = [
   // Écriture compacte [id, nom, catégorie, groupe musculaire] : les autres
   // champs sont ceux d'une première insertion, comme ci-dessus. Le nom anglais
   // est celui de Strong chaque fois qu'il existe, pour que l'import Strong le
-  // retrouve (js/utils/strong-import.js) ; « (Câble) » s'y retrouve sans table
-  // d'équivalence, la comparaison ignorant les accents.
+  // retrouve (js/utils/strong-import.js), qui traduit les suffixes de matériel
+  // (« (Cable) » → « (Poulie) ») et rapproche les noms qui diffèrent.
 
   ...[
 
@@ -976,22 +979,22 @@ export const EXERCISES_SEED = [
     ['ex_shrug_smith', 'Shrug (Barre guidée)', 'machine', 'shoulders'],
     ['ex_standing_calf_raise_smith', 'Standing Calf Raise (Barre guidée)', 'machine', 'legs'],
 
-    // Câble (poulie)
+    // Poulie
     ['ex_cable_crunch', 'Cable Crunch', 'machine', 'core'],
     ['ex_cable_kickback', 'Cable Kickback', 'machine', 'glutes'],
     ['ex_cable_pull_through', 'Cable Pull Through', 'machine', 'glutes'],
     ['ex_cable_twist', 'Cable Twist', 'machine', 'core'],
-    ['ex_lat_pulldown_underhand_cable', 'Lat Pulldown - Underhand (Câble)', 'machine', 'back'],
-    ['ex_lat_pulldown_wide_grip_cable', 'Lat Pulldown - Wide Grip (Câble)', 'machine', 'back'],
-    ['ex_seated_wide_grip_row_cable', 'Seated Wide-Grip Row (Câble)', 'machine', 'back'],
-    ['ex_straight_arm_pulldown_cable', 'Straight Arm Pulldown (Câble)', 'machine', 'back'],
-    ['ex_lateral_raise_cable', 'Lateral Raise (Câble)', 'machine', 'shoulders'],
-    ['ex_front_raise_cable', 'Front Raise (Câble)', 'machine', 'shoulders'],
-    ['ex_reverse_fly_cable', 'Reverse Fly (Câble)', 'machine', 'shoulders'],
-    ['ex_upright_row_cable', 'Upright Row (Câble)', 'machine', 'shoulders'],
-    ['ex_hammer_curl_cable', 'Hammer Curl (Câble)', 'machine', 'biceps'],
-    ['ex_triceps_extension_cable', 'Triceps Extension (Câble)', 'machine', 'triceps'],
-    ['ex_side_bend_cable', 'Side Bend (Câble)', 'machine', 'core'],
+    ['ex_lat_pulldown_underhand_cable', 'Lat Pulldown - Underhand (Poulie)', 'machine', 'back'],
+    ['ex_lat_pulldown_wide_grip_cable', 'Lat Pulldown - Wide Grip (Poulie)', 'machine', 'back'],
+    ['ex_seated_wide_grip_row_cable', 'Seated Wide-Grip Row (Poulie)', 'machine', 'back'],
+    ['ex_straight_arm_pulldown_cable', 'Straight Arm Pulldown (Poulie)', 'machine', 'back'],
+    ['ex_lateral_raise_cable', 'Lateral Raise (Poulie)', 'machine', 'shoulders'],
+    ['ex_front_raise_cable', 'Front Raise (Poulie)', 'machine', 'shoulders'],
+    ['ex_reverse_fly_cable', 'Reverse Fly (Poulie)', 'machine', 'shoulders'],
+    ['ex_upright_row_cable', 'Upright Row (Poulie)', 'machine', 'shoulders'],
+    ['ex_hammer_curl_cable', 'Hammer Curl (Poulie)', 'machine', 'biceps'],
+    ['ex_triceps_extension_cable', 'Triceps Extension (Poulie)', 'machine', 'triceps'],
+    ['ex_side_bend_cable', 'Side Bend (Poulie)', 'machine', 'core'],
 
     // Kettlebell, élastique, disque, autre matériel
     ['ex_kettlebell_swing', 'Kettlebell Swing', 'machine', 'full_body'],
@@ -1071,6 +1074,74 @@ export const EXERCISES_SEED = [
     ['ex_stretching_duration', 'Étirements (Durée)', 'duration', 'other'],
     ['ex_yoga_duration', 'Yoga (Durée)', 'duration', 'other'],
     ['ex_aerobics_duration', 'Aérobic (Durée)', 'duration', 'cardio'],
+
+    // ── Exercices courants du jeu de données exercises-dataset ──
+    // Choisis parmi les exercices de ce jeu de données (licence MIT, voir
+    // js/data/LICENCE-exercises-dataset.txt), dont ils reçoivent les
+    // instructions. Nom de Strong quand il en a un.
+
+    // Barre à disques
+    ['ex_glute_bridge_barbell', 'Glute Bridge (Barre)', 'barbell', 'glutes'],
+    ['ex_reverse_lunge_barbell', 'Reverse Lunge (Barre)', 'barbell', 'legs'],
+    ['ex_step_up_barbell', 'Step-up (Barre)', 'barbell', 'legs'],
+    ['ex_reverse_wrist_curl_barbell', 'Reverse Wrist Curl (Barre)', 'barbell', 'forearms'],
+    ['ex_drag_curl_barbell', 'Drag Curl (Barre)', 'barbell', 'biceps'],
+    ['ex_spider_curl_barbell', 'Spider Curl (Barre)', 'barbell', 'biceps'],
+    ['ex_pullover_barbell', 'Pullover (Barre)', 'barbell', 'back'],
+    ['ex_seated_calf_raise_barbell', 'Seated Calf Raise (Barre)', 'barbell', 'legs'],
+    ['ex_clean_and_press_barbell', 'Clean and Press (Barre)', 'barbell', 'full_body'],
+
+    // Haltères
+    ['ex_seated_overhead_press_dumbbell', 'Seated Overhead Press (Haltère)', 'dumbbell', 'shoulders'],
+    ['ex_push_press_dumbbell', 'Push Press (Haltère)', 'dumbbell', 'shoulders'],
+    ['ex_reverse_lunge_dumbbell', 'Reverse Lunge (Haltère)', 'dumbbell', 'legs'],
+    ['ex_step_up_dumbbell', 'Step-up (Haltère)', 'dumbbell', 'legs'],
+    ['ex_single_leg_deadlift_dumbbell', 'Single Leg Deadlift (Haltère)', 'dumbbell', 'legs'],
+    ['ex_seated_calf_raise_dumbbell', 'Seated Calf Raise (Haltère)', 'dumbbell', 'legs'],
+    ['ex_incline_hammer_curl_dumbbell', 'Incline Hammer Curl (Haltère)', 'dumbbell', 'biceps'],
+    ['ex_reverse_wrist_curl_dumbbell', 'Reverse Wrist Curl (Haltère)', 'dumbbell', 'forearms'],
+    ['ex_one_arm_snatch_dumbbell', 'One Arm Snatch (Haltère)', 'dumbbell', 'full_body'],
+
+    // Poulie
+    ['ex_bench_press_cable', 'Bench Press (Poulie)', 'machine', 'chest'],
+    ['ex_overhead_press_cable', 'Overhead Press (Poulie)', 'machine', 'shoulders'],
+    ['ex_lat_pulldown_single_arm_cable', 'Lat Pulldown - Single Arm (Poulie)', 'machine', 'back'],
+    ['ex_lat_pulldown_close_grip_cable', 'Lat Pulldown - Close Grip (Poulie)', 'machine', 'back'],
+    ['ex_shrug_cable', 'Shrug (Poulie)', 'machine', 'shoulders'],
+    ['ex_external_rotation_cable', 'External Rotation (Poulie)', 'machine', 'shoulders'],
+    ['ex_overhead_curl_cable', 'Overhead Curl (Poulie)', 'machine', 'biceps'],
+    ['ex_preacher_curl_cable', 'Preacher Curl (Poulie)', 'machine', 'biceps'],
+
+    // Machine et barre guidée
+    ['ex_high_row_machine', 'High Row (Machine)', 'machine', 'back'],
+    ['ex_reverse_hyperextension_machine', 'Reverse Hyperextension (Machine)', 'machine', 'glutes'],
+    ['ex_seated_dip_machine', 'Seated Dip (Machine)', 'machine', 'triceps'],
+    ['ex_deadlift_smith', 'Deadlift (Barre guidée)', 'machine', 'back'],
+    ['ex_decline_bench_press_smith', 'Decline Bench Press (Barre guidée)', 'machine', 'chest'],
+    ['ex_close_grip_bench_press_smith', 'Close Grip Bench Press (Barre guidée)', 'machine', 'triceps'],
+    ['ex_bent_over_row_smith', 'Bent Over Row (Barre guidée)', 'machine', 'back'],
+    ['ex_upright_row_smith', 'Upright Row (Barre guidée)', 'machine', 'shoulders'],
+
+    // Kettlebell
+    ['ex_front_squat_kettlebell', 'Front Squat (Kettlebell)', 'machine', 'legs'],
+    ['ex_clean_kettlebell', 'Clean (Kettlebell)', 'machine', 'full_body'],
+    ['ex_military_press_kettlebell', 'Military Press (Kettlebell)', 'machine', 'shoulders'],
+    ['ex_one_arm_row_kettlebell', 'One Arm Row (Kettlebell)', 'machine', 'back'],
+    ['ex_one_arm_snatch_kettlebell', 'One Arm Snatch (Kettlebell)', 'machine', 'full_body'],
+    ['ex_sumo_high_pull_kettlebell', 'Sumo High Pull (Kettlebell)', 'machine', 'full_body'],
+    ['ex_windmill_kettlebell', 'Windmill (Kettlebell)', 'machine', 'core'],
+
+    // Poids du corps
+    ['ex_chest_dip_assisted', 'Chest Dip (Assisté)', 'assisted_bw', 'chest'],
+    ['ex_close_grip_pushup', 'Push-up (Prise serrée)', 'bodyweight', 'triceps'],
+    ['ex_split_squat_bodyweight', 'Split Squat (Poids corporel)', 'bodyweight', 'legs'],
+    ['ex_walking_lunge_bodyweight', 'Walking Lunge (Poids corporel)', 'bodyweight', 'legs'],
+    ['ex_sissy_squat', 'Sissy Squat', 'bodyweight', 'legs'],
+    ['ex_cross_body_crunch', 'Cross Body Crunch', 'bodyweight', 'core'],
+    ['ex_jackknife_sit_up', 'Jackknife Sit Up', 'bodyweight', 'core'],
+    ['ex_crunch_stability_ball', 'Crunch (Ballon)', 'bodyweight', 'core'],
+    ['ex_dead_bug', 'Dead Bug', 'reps_only', 'core'],
+    ['ex_flutter_kicks', 'Flutter Kicks', 'reps_only', 'core'],
   ].map(([id, name, category, muscleGroup]) => ({
     id, name, category, muscleGroup,
     isCustom: false, isArchived: false, usageCount: 0, createdAt: 0,
