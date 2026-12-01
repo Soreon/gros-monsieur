@@ -38,6 +38,8 @@ import {
   applySetType,
   formatTempoShort,
   formatRpe,
+  fieldMode,
+  computeWarmupSets,
 } from '../utils/set-fields.js';
 import {
   supersetGroups, normalizeSupersets, nextInSuperset, linkSuperset, unlinkSuperset, supersetSignature,
@@ -1995,6 +1997,8 @@ export default class SessionOverlay {
       // Durées de repos : réglées sur l'exercice lui-même, donc pas sans lui
       this._getExercise(ex.exerciseId) && { value: 'rest', label: t('session.rest_settings'), icon: 'fa-regular fa-stopwatch' },
       { value: 'plates',  label: t('plates.title'),             icon: 'fa-solid fa-calculator' },
+      // Échauffement calculé : seulement pour une charge (barre, haltère, machine)
+      fieldMode(this._categoryOf(ex)) === 'weight' && { value: 'warmup', label: t('session.warmup_calc'), icon: 'fa-solid fa-fire' },
       // Note épinglée : enregistrée sur l'exercice, donc pas sans lui
       exercise && (pinned
         ? { value: 'unpin', label: t('session.unpin_note'), icon: 'fa-solid fa-thumbtack-slash' }
@@ -2019,6 +2023,7 @@ export default class SessionOverlay {
     switch (choice) {
       case 'rest':    this._openRestSettings(ex);     break;
       case 'plates':  this._openPlateCalc(idx);       break;
+      case 'warmup':     this._addWarmupSets(ex);       break;
       case 'pin':        this._pinNote(ex);             break;
       case 'unpin':      this._unpinNote(ex);           break;
       case 'superset':   this._pickSupersetPartner(ex); break;
@@ -2043,6 +2048,45 @@ export default class SessionOverlay {
     this._afterReorder();
     // Le bloc déplacé reste sous les yeux
     document.getElementById(`session-ex-${to}`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  /**
+   * « Séries d'échauffement » : calculées d'après la charge de la première
+   * série de travail (saisie, sinon celle proposée en gris), insérées avant
+   * elle. Les échauffements pas encore faits sont remplacés, ceux déjà cochés
+   * restent.
+   */
+  _addWarmupSets(ex) {
+    const list = this._session?.exercises;
+    const exIdx = list ? list.indexOf(ex) : -1;
+    if (exIdx === -1) return;
+    const firstWork = ex.sets.findIndex(s => s.type !== 'timer' && s.type !== 'warmup');
+    const working = firstWork === -1 ? 0
+      : (fieldValue(ex.sets[firstWork], 'weight') || this._ghostFor(ex, firstWork).weight || 0);
+    if (!(working > 0)) {
+      showToast(t('session.warmup_need_weight'), 'warning');
+      return;
+    }
+    const isBarbell = this._categoryOf(ex) === 'barbell';
+    const bar = isBarbell ? (parseFloat(this._settings?.plateCalc?.barWeight) || 20) : 0;
+    const ramp = computeWarmupSets(working, { bar });
+    if (ramp.length === 0) {
+      showToast(t('session.warmup_too_light'), 'warning');
+      return;
+    }
+
+    // Échauffements pas encore faits : remplacés par le calcul
+    ex.sets = ex.sets.filter(s => !(s.type === 'warmup' && !s.completed));
+    const at = ex.sets.findIndex(s => s.type !== 'timer' && s.type !== 'warmup');
+    const sets = ramp.map(({ weight, reps }) => ({ ...this._emptySet('warmup'), weight, reps }));
+    ex.sets.splice(at === -1 ? ex.sets.length : at, 0, ...sets);
+
+    this._refreshRecords();
+    this._saveDraft();
+    this._reRenderSetsSection(exIdx);
+    showToast(tn('session.warmup_added', sets.length, {
+      list: ramp.map(s => `${formatNumber(s.weight)} × ${s.reps}`).join(', '),
+    }), 'success');
   }
 
   /**

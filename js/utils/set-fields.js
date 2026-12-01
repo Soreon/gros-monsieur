@@ -52,6 +52,8 @@
  *   Séries à exécution contrôlée (positive, negative, isometric, tempo) :
  *   tempoPhases, isTempoType, normalizeTempo, suggestTempo, applySetType,
  *   formatTempo (« 5 s », « P3 I1 N3 »), formatTempoShort (« 5s », « 3·1·3 »)
+ *   computeWarmupSets(working, { bar, step }) → [{ weight, reps }]  séries
+ *       d'échauffement pour une charge de travail (barre × 10, 40/60/80 %)
  *   RPE (`set.rpe`, effort ressenti de 1 à 10) : RPE_VALUES (choix proposés),
  *   normalizeRpe(value) → number|null, formatRpe(set) → « @8 » ou ''
  *
@@ -449,6 +451,38 @@ export function formatTempoShort(set) {
  */
 export function setTypeAbbr(type) {
   return TYPE_ABBR_KEYS[type] ? t(TYPE_ABBR_KEYS[type]) : '';
+}
+
+// ── Séries d'échauffement ─────────────────────────────────────
+
+/** Montée en charge : part de la charge de travail et répétitions. */
+const WARMUP_RAMP = [[0.4, 5], [0.6, 3], [0.8, 2]];
+
+/**
+ * Séries d'échauffement pour une charge de travail (calculateur façon
+ * Strong) : barre à vide × 10 (exercice à la barre), puis 40 % × 5,
+ * 60 % × 3 et 80 % × 2, arrondis au pas de charge (2,5 kg). Une valeur qui
+ * ne monte pas par rapport à la précédente, ou qui atteint la charge de
+ * travail, est sautée.
+ * @param {number} working - charge de la première série de travail (kg)
+ * @param {{ bar?: number, step?: number }} [opts] - bar : poids de la barre
+ *   (0 = pas de barre), step : pas d'arrondi
+ * @returns {{ weight: number, reps: number }[]}
+ */
+export function computeWarmupSets(working, { bar = 0, step = 2.5 } = {}) {
+  const w = Number(working);
+  if (!(w > 0)) return [];
+  const out = [];
+  if (bar > 0 && w >= bar * 1.5) out.push({ weight: bar, reps: 10 });
+  for (const [pct, reps] of WARMUP_RAMP) {
+    let weight = Math.round((w * pct) / step) * step;
+    if (bar > 0) weight = Math.max(weight, bar);
+    weight = Math.round(weight * 100) / 100;
+    const last = out.length ? out[out.length - 1].weight : 0;
+    if (weight <= 0 || weight <= last || weight >= w) continue;
+    out.push({ weight, reps });
+  }
+  return out;
 }
 
 // ── RPE (effort ressenti) ─────────────────────────────────────
