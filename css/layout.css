@@ -309,8 +309,11 @@
   transition: transform var(--duration-slow) var(--ease-out);
 }
 
+/* Visible : aucun transform (pas même translateY(0)), sinon l'écran devient
+   le bloc de référence de ses enfants en position: fixed — panneau de repos,
+   bandeau de record — qui défileraient alors avec la séance. */
 .session-overlay.visible {
-  transform: translateY(0);
+  transform: none;
 }
 
 .session-overlay.hidden {
@@ -417,9 +420,12 @@
   bottom: calc(var(--nav-height) + var(--safe-bottom) + var(--session-bar-height) + var(--space-4));
 }
 
-/* Écran de séance ouvert (il recouvre la barre d'onglets) */
+/* Écran de séance ouvert : sous son en-tête, pour ne recouvrir ni le
+   panneau de repos (en bas) ni le chrono et TERMINER (en haut). */
 #app:has(#session-overlay.visible) .toast-container {
-  bottom: calc(var(--space-6) + var(--safe-bottom));
+  top: calc(var(--safe-top) + 72px);
+  bottom: auto;
+  flex-direction: column;
 }
 
 .toast {

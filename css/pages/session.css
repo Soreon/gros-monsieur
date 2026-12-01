@@ -1,146 +1,214 @@
 /* ==========================================================================
-   session.css — Live workout session overlay
-   Gros Monsieur fitness PWA
-   Depends on: css/variables.css, css/layout.css, css/components.css
+   session.css — Séance en cours (écran plein, minuteurs, calculateur, résumé)
+   Gros Monsieur — maquette Claude Design, écrans 2a à 2d.
+   Dépend de : css/variables.css, css/layout.css, css/components.css
 
-   The host element is #session-overlay (.session-overlay in layout.css):
-     position: fixed; inset: 0; overflow-y: auto; z-index: var(--z-session);
-     background: var(--bg);
-   This file styles all content inside it via .session and its descendants.
+   L'hôte est #session-overlay (.session-overlay, layout.css) : position fixe,
+   plein écran, c'est lui qui défile. Visible, il n'a plus de transform : le
+   panneau de repos et le bandeau de record s'y posent en position: fixed.
    ========================================================================== */
 
 
 /* ==========================================================================
-   1. SESSION WRAPPER
+   1. CADRE
    ========================================================================== */
 
-/**
- * Root flex column that fills the full overlay height.
- * Bottom padding creates clearance above the bottom nav (which is still
- * rendered behind the overlay) plus the device safe area.
- */
 .session {
   min-height: 100%;
   display: flex;
   flex-direction: column;
-  padding-bottom: calc(var(--nav-height) + var(--safe-bottom) + var(--space-8));
+  padding-bottom: calc(var(--space-8) + var(--safe-bottom));
+}
+
+/* Repos en cours : le panneau ancré en bas ne recouvre pas la fin de la page */
+.session:has(#session-rest-timer) {
+  padding-bottom: calc(220px + var(--safe-bottom));
 }
 
 
 /* ==========================================================================
-   2. STICKY SESSION HEADER
+   2. EN-TÊTE COLLANT — réduire · temps écoulé · minuteur · TERMINER
    ========================================================================== */
 
-/**
- * Sticks to the top of the overlay while the user scrolls.
- * Height accounts for the device's safe-area-inset-top (notch / status bar).
- */
 .session__header {
   position: sticky;
   top: 0;
   z-index: 2;
   background: var(--bg);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 6px var(--space-3);
-  padding-top: calc(6px + var(--safe-top));
-  height: calc(56px + var(--safe-top));
-  box-sizing: border-box;
+  padding: var(--space-1) 14px var(--space-3);
+  padding-top: calc(var(--space-2) + var(--safe-top));
 }
 
-/**
- * Minimize icon button.
- * 44×44 tap target with a fully-rounded shape; transparent background so
- * it appears to float on the header surface.
- */
-.session__btn-minimize {
-  width: 44px;
+.session__btn-minimize,
+.session__btn-timer {
+  min-width: 44px;
   height: 44px;
-  font-size: var(--text-lg);
-  border-radius: var(--radius-full);
-  background: transparent;
+  border-radius: var(--radius-lg);
   border: none;
-  color: var(--text-secondary);
+  background: var(--surface-2);
+  color: var(--text);
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 6px;
+  font-size: 19px;
   cursor: pointer;
   flex-shrink: 0;
-  transition: opacity 0.15s;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--duration-fast) var(--ease);
 }
 
-.session__btn-minimize:hover,
-.session__btn-minimize:active {
-  opacity: 0.7;
-}
+.session__btn-minimize:active,
+.session__btn-timer:active { background: var(--surface-3); }
 
-/**
- * Global session timer displayed in the centre of the header.
- * Tabular numerals prevent the layout from jumping as digits change.
- */
-.session__timer {
-  flex: 1;
-  text-align: center;
-  font-size: var(--text-xl);
-  font-weight: var(--fw-bold);
+/* Minuteur global en cours : voile d'accent et décompte */
+.session__btn-timer--running {
+  padding: 0 var(--space-3);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 18px;
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.5px;
+}
+
+/* Chrono de la séance, au centre */
+.session__clock {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.session__clock-label {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.session__timer {
+  font-size: 28px;
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
   color: var(--text);
 }
 
-/**
- * "Finish" call-to-action — danger colour to signal the destructive end-of-session
- * action without being alarming during an active session.
- */
+/* TERMINER : l'action d'accent de l'écran */
 .session__btn-finish {
   height: 44px;
-  padding: 0 var(--space-4);
-  background: var(--danger);
-  color: #fff;
+  padding: 0 18px;
+  background: var(--accent);
+  color: var(--on-accent);
   border: none;
-  border-radius: var(--radius-md);
-  font-size: var(--text-sm);
-  font-weight: var(--fw-bold);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-md);
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-semi);
   letter-spacing: 0.04em;
+  text-transform: uppercase;
   cursor: pointer;
   flex-shrink: 0;
-  transition: opacity 0.15s;
   -webkit-tap-highlight-color: transparent;
 }
 
-.session__btn-finish:hover,
-.session__btn-finish:active {
-  opacity: 0.85;
+.session__btn-finish:active { background: var(--accent-hover); }
+
+
+/* ==========================================================================
+   3. TITRE DE LA SÉANCE (bouton « Modifier la séance ») ET NOTE
+   ========================================================================== */
+
+.session__title-row {
+  display: flex;
+  align-items: center;
+  padding: var(--space-4) 18px var(--space-1);
+  gap: var(--space-3);
+}
+
+.session__name-btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  background: none;
+  border: none;
+  font-family: inherit;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.session__name {
+  min-width: 0;
+  font-size: var(--text-2xl);
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-semi);
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.session__name::after {
+  content: '.';
+  color: var(--accent-text);
+}
+
+.session__name-icon {
+  flex-shrink: 0;
+  font-size: 15px;
+  color: var(--text-3);
+}
+
+.session__note {
+  margin: 0;
+  padding: var(--space-1) 18px var(--space-2);
+  font-size: var(--text-md);
+  line-height: 1.4;
+  color: var(--text-3);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
 }
 
 
 /* ==========================================================================
-   3. SESSION TITLE ROW  (below header, non-sticky)
-   ========================================================================== */
-
-/* ==========================================================================
-   2b. REORDER MODE — vue simplifiée drag-to-sort
+   4. RÉORDONNANCEMENT (appui long sur un nom d'exercice)
    ========================================================================== */
 
 .session-reorder__hint {
-  font-size: var(--text-xs);
-  color: var(--text-muted);
+  font-size: var(--text-sm);
+  color: var(--text-3);
   text-align: center;
-  padding: var(--space-2) var(--space-4);
+  padding: var(--space-3) var(--space-4);
   margin: 0;
 }
 
 .session-reorder {
   display: flex;
   flex-direction: column;
+  gap: var(--space-2);
+  padding: 0 var(--space-3);
 }
 
 /* Pendant le réordonnancement, la séance est masquée (pas retirée du
    document : le geste en cours est attaché à l'un de ses éléments). */
 .session--reordering .session__title-row,
+.session--reordering .session__note,
 .session--reordering .session__content {
   display: none;
 }
@@ -149,9 +217,10 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
+  min-height: 56px;
+  padding: var(--space-2) var(--space-4);
+  border-radius: 16px;
+  background: var(--surface-1);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -159,172 +228,125 @@
 
 .session-reorder__name {
   flex: 1;
-  font-size: var(--text-base);
-  font-weight: var(--fw-semi);
+  font-size: 20px;
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
+  text-transform: uppercase;
   color: var(--accent-text);
 }
 
 .session-reorder__grip {
-  color: var(--text-muted);
+  color: var(--text-3);
   font-size: var(--text-lg);
   flex-shrink: 0;
 }
 
 .session-reorder__item--dragging {
-  opacity: 0.85;
-  background: var(--bg-surface);
-  box-shadow: 0 4px 16px rgba(0,0,0,0.25);
-  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  box-shadow: var(--shadow-float);
   z-index: 10;
   position: relative;
 }
 
-/**
- * Workout / routine name and a per-exercise rest timer displayed side by side.
- * Sits just below the sticky header; scrolls with the page content.
- */
-.session__title-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: var(--space-3) var(--space-4) var(--space-2);
-  gap: var(--space-3);
-}
-
-/* Workout name — truncated if too long */
-.session__name {
-  font-size: var(--text-base);
-  font-weight: var(--fw-semi);
-  color: var(--text);
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* Optional rest / inter-set timer beside the name */
-.session__name-timer {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums;
-  flex-shrink: 0;
-}
-
 
 /* ==========================================================================
-   4. SESSION CONTENT AREA
+   5. BLOC D'EXERCICE — nom condensé en accent, catégorie, menu ⋮, note
    ========================================================================== */
 
-/**
- * Grows to fill all remaining vertical space between the title row and the
- * bottom actions block.
- */
 .session__content {
   flex: 1;
-  padding: 0 0 var(--space-8);
+  padding: 0 0 var(--space-6);
 }
 
-
-/* ==========================================================================
-   5. EXERCISE BLOCK
-   ========================================================================== */
-
-/**
- * Groups the header, note textarea, and sets table for a single exercise.
- * Bottom margin separates consecutive exercise blocks.
- */
 .session-exercise {
-  margin-bottom: var(--space-4);
+  margin-top: 10px;
+  padding: 18px var(--space-3) 6px;
+  border-top: 1px solid var(--line);
 }
 
-/**
- * Exercise header bar — coloured icon, name, and any trailing controls.
- * Elevated background distinguishes it from the white-space set rows below.
- */
 .session-exercise__header {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--border-strong);
-  border-bottom: 1px solid var(--border);
-  background: var(--bg-surface);
+  gap: var(--space-2);
+  padding-left: 6px;
 }
 
-/**
- * Coloured square icon (emoji, letter, or muscle-group colour).
- * Background colour is set inline by JS based on exercise metadata.
- */
-.session-exercise__icon {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: var(--fw-bold);
-  font-size: var(--text-sm);
-}
-
-/* Exercise name — truncated to one line */
-.session-exercise__name {
+.session-exercise__titles {
   flex: 1;
-  /* Appui long = réordonner : sans ceci la WebView ouvre la sélection de
-     texte / le menu contextuel et annule le geste (touchcancel). */
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Nom : appui long = réordonner. Sans user-select: none, la WebView ouvre
+   la sélection de texte / le menu contextuel et annule le geste. */
+.session-exercise__name {
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
-  font-size: var(--text-base);
-  font-weight: var(--fw-semi);
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
+  line-height: 1.05;
+  letter-spacing: 0.01em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+  overflow-wrap: anywhere;
+}
+
+.session-exercise__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: var(--text-sm);
+  font-weight: var(--fw-medium);
+  color: var(--text-3);
 }
 
 /* Bouton « ⋮ » du bloc : cible de 44 × 44 */
 .session-exercise__menu {
   width: 44px;
   height: 44px;
-  margin: -6px calc(-1 * var(--space-2)) -6px 0; /* ne grossit pas l'en-tête */
   flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   border: none;
   background: transparent;
-  border-radius: var(--radius-full);
-  color: var(--text-secondary);
-  font-size: var(--text-lg);
+  border-radius: var(--radius-lg);
+  color: var(--text-2);
+  font-size: 20px;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 
 .session-exercise__menu:hover,
 .session-exercise__menu:active {
-  background: var(--bg-elevated);
+  background: var(--surface-2);
   color: var(--text);
 }
 
-/* Étiquette à côté du nom (exercice archivé) */
+/* Étiquette à côté de la catégorie (exercice archivé) */
 .session-exercise__tag {
-  flex-shrink: 0;
-  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  font-size: 10px;
   font-weight: var(--fw-semi);
-  color: var(--text-secondary);
-  background: var(--bg-input);
-  border-radius: var(--radius-full);
-  padding: 2px var(--space-2);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  border: 1px dashed var(--text-3);
+  border-radius: var(--radius-sm);
+  padding: 2px 6px;
 }
 
 /* Exercice absent de la liste : bandeau d'avertissement et ses deux issues */
 .session-exercise__missing {
-  padding: var(--space-3) var(--space-4);
-  background: var(--warning-dim);
-  border-bottom: 1px solid var(--border);
+  margin: var(--space-2) 6px 0;
+  padding: var(--space-3);
+  border-radius: 14px;
+  background: var(--warn-soft);
 }
 
 .session-exercise__missing-text {
@@ -335,7 +357,7 @@
 }
 
 .session-exercise__missing-text i {
-  color: var(--warning);
+  color: var(--set-w);
   margin-right: var(--space-1);
 }
 
@@ -349,12 +371,12 @@
   flex: 1 1 140px;
   min-height: 44px;
   padding: var(--space-2) var(--space-3);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
+  background: var(--surface-1);
+  border: none;
+  border-radius: 12px;
   color: var(--text);
   font-size: var(--text-sm);
-  font-weight: var(--fw-semi);
+  font-weight: var(--fw-bold);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
@@ -369,118 +391,87 @@
   transform: rotate(180deg);
 }
 
-/**
- * Per-exercise free-text note.
- * Stretches full-width under the header; autogrows up to max-height via JS.
- * Transparent background keeps it visually inline; accent focus line signals
- * editable state.
- */
+/* Note de l'exercice : champ discret sur surface-1, s'agrandit via JS */
 .session-exercise__note {
-  width: 100%;
+  display: block;
+  width: calc(100% - 12px);
   box-sizing: border-box;
-  background: transparent;
-  border: none;
-  border-bottom: 1px solid var(--border);
-  padding: var(--space-3) var(--space-4);
-  min-height: 44px;
-  max-height: 80px;
+  margin: var(--space-2) 6px var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  min-height: 40px;
+  max-height: 96px;
+  background: var(--surface-1);
+  border: 1.5px solid transparent;
+  border-radius: 12px;
   resize: none;
-  color: var(--text);
+  color: var(--text-2);
   font-size: var(--text-sm);
+  line-height: 1.4;
   font-family: inherit;
   outline: none;
-  display: block;
 }
 
 .session-exercise__note:focus {
-  border-bottom-color: var(--accent);
+  border-color: var(--accent);
+  color: var(--text);
 }
 
 .session-exercise__note::placeholder {
-  color: var(--text-disabled);
+  color: var(--text-3);
 }
 
 
 /* ==========================================================================
-   6. SETS TABLE
+   6. TABLEAU DES SÉRIES
+   Grille SÉRIE · PRÉCÉDENT · champ(s) · ✓ — une ou deux colonnes de saisie
+   selon la catégorie (.session-cols-1 / .session-cols-2, posées par JS).
    ========================================================================== */
 
-/* Padded wrapper that aligns with the page horizontal rhythm */
 .session-sets {
-  padding: 0 var(--space-4);
+  padding: 0;
 }
 
-/**
- * Column header row — uppercase, small, secondary colour.
- * Column widths match the set rows below (flex + fixed widths must be in sync).
- */
+.session-cols-1 { grid-template-columns: 44px minmax(0, 1fr) 84px 44px; }
+.session-cols-2 { grid-template-columns: 44px minmax(0, 1fr) 72px 64px 44px; }
+
 .session-sets__header {
-  display: flex;
-  align-items: center;
+  display: grid;
   gap: var(--space-2);
-  padding: var(--space-2) 0;
-  margin-bottom: var(--space-1);
-  border-bottom: 1px solid var(--border);
-  font-size: var(--text-xs);
-  font-weight: var(--fw-bold);
-  letter-spacing: 0.08em;
+  align-items: center;
+  padding: 10px var(--space-1) var(--space-1);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: var(--text-secondary);
+  color: var(--text-3);
 }
 
-/* --- Column width tokens (shared by header and set rows) --- */
+.session-sets__col-set,
+.session-sets__col-field,
+.session-sets__col-check { text-align: center; }
 
-/* Set number / type badge */
-.session-sets__col-set {
-  min-width: 44px;
-  text-align: center;
-}
+.session-sets__col-prev { text-align: left; }
 
-/* Previous-session reference value */
-.session-sets__col-prev {
-  flex: 1.2;
-  text-align: center;
-}
+/* --- Ligne de série ---------------------------------------------------- */
 
-/* Weight (kg) input */
-.session-sets__col-kg {
-  flex: 1;
-  text-align: center;
-}
-
-/* Reps input */
-.session-sets__col-reps {
-  flex: 1;
-  text-align: center;
-}
-
-/* Zone de fin de ligne : badge PR éventuel + coche (largeur fixe partagée
-   avec .session-set-row__end pour garder les colonnes alignées) */
-.session-sets__col-check {
-  width: 80px;
-  text-align: center;
-}
-
-/* --- Individual set row --- */
-
-/* Wrapper for swipe-to-delete: clips the sliding row */
+/* Enveloppe du glissement « supprimer » : rogne la ligne qui glisse */
 .set-row-wrap {
   position: relative;
   overflow: hidden;
+  border-radius: 14px;
+  margin: 2px 0;
 }
 
-.set-row-wrap:last-of-type .session-set-row {
-  border-bottom: none;
-}
-
-/* Red delete button revealed on swipe-left */
+/* Bouton rouge révélé par un glissement vers la gauche */
 .set-row-delete {
   position: absolute;
   right: 1px; top: 1px; bottom: 1px;
   width: 72px;
-  background: var(--danger, #e55353);
+  background: var(--danger);
   border: none;
-  color: #fff;
+  border-radius: 14px;
+  color: var(--on-accent);
   font-size: 18px;
   display: flex;
   align-items: center;
@@ -490,145 +481,150 @@
 }
 .set-row-delete:active { opacity: 0.85; }
 
-/**
- * Each row contains: type badge | prev reference | kg input | reps input | check.
- * Smooth background transition used for the --done state.
- * Will-change improves GPU compositing during swipe.
- */
 .session-set-row {
   position: relative;
-  z-index: 1;            /* empile la ligne au-dessus du bouton delete absolu */
+  z-index: 1;            /* au-dessus du bouton de suppression absolu */
   will-change: transform;
-  background: var(--bg);  /* fond opaque pour masquer le bouton delete derrière */
+  background: var(--bg); /* opaque : cache le bouton de suppression */
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-1) 0;
-  border-bottom: 1px solid var(--border);
-  transition: background 0.15s, transform 0.2s;
+  padding: var(--space-1);
+  border-radius: 14px;
+  transition: background var(--duration) var(--ease), transform 0.2s;
 }
 
-.session-set-row:last-of-type {
-  border-bottom: none;
+.session-set-row.session-cols-1,
+.session-set-row.session-cols-2 {
+  display: grid;
 }
 
-/**
- * Completed set — green tint background; inputs dimmed to indicate the
- * values are locked in (user can still edit them).
- */
+/* Série cochée : voile vert composé PAR-DESSUS le fond opaque (sinon le
+   bouton de suppression transparaît) ; les champs perdent leur fond. */
 .session-set-row--done {
-  /* --success-dim est translucide : on le compose PAR-DESSUS le fond opaque
-     --bg, sinon le bouton delete du swipe (absolu, derrière) transparaît. */
-  background: linear-gradient(var(--success-dim), var(--success-dim)), var(--bg);
+  background: linear-gradient(var(--done-soft), var(--done-soft)), var(--bg);
 }
 
 .session-set-row--done .session-set-row__input {
-  opacity: 0.6;
+  background: transparent;
 }
 
-/**
- * Set-type badge button — cycles through normal / warmup / drop on tap.
- * Matches the appearance of .sets-editor__set-type from entrainement.css
- * so the two surfaces feel consistent.
- */
+/* Type de série : numéro, ou lettre W / D / F (la lettre porte le sens,
+   la couleur ne fait que la souligner) */
+.session-set-row__type-cell {
+  position: relative;
+  display: block;
+}
+
 .session-set-row__type {
-  min-width: 44px;
+  width: 44px;
   height: 44px;
   padding: 0;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-sm);
-  font-weight: var(--fw-bold);
-  text-align: center;
-  line-height: 44px;
-  background: var(--bg-input);
-  color: var(--text);
   border: none;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-/* Warm-up variant */
-.session-set-row__type.type-warmup {
-  background: var(--warning-dim);
-  color: var(--warning);
-}
-
-/* Drop set variant */
-.session-set-row__type.type-drop {
-  background: var(--danger-dim);
-  color: var(--danger);
-}
-
-/* Failure variant */
-.session-set-row__type.type-failure {
-  background: var(--accent-dim);
-  color: var(--accent-text);
-}
-
-/**
- * Previous-session reference value — read-only ghost text.
- * Tabular numerals prevent column jitter when values differ in width.
- */
-.session-set-row__prev {
-  flex: 1.2;
-  text-align: center;
-  font-size: var(--text-xs);
-  color: var(--text-disabled);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 19px;
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-condensed);
   font-variant-numeric: tabular-nums;
+  line-height: 1;
+  text-align: center;
+  cursor: pointer;
 }
 
-/**
- * Weight / reps numeric inputs.
- * Large centred font for fast eyes-down data entry.
- * Spin buttons are hidden — users tap +/- or type directly.
- */
+.session-set-row__type.type-warmup  { color: var(--set-w); }
+.session-set-row__type.type-drop    { color: var(--set-d); }
+.session-set-row__type.type-failure { color: var(--set-f); }
+
+/* Badge PR au coin du type : l'or n'appartient qu'aux records */
+.session-set-row__pr {
+  position: absolute;
+  top: -5px;
+  right: -8px;
+  z-index: 2;
+  pointer-events: none;
+  padding: 3px 5px;
+  border-radius: var(--radius-sm);
+  background: var(--gold);
+  color: var(--on-gold);
+  font-size: 11px;
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-condensed);
+  letter-spacing: 0.05em;
+  line-height: 1;
+}
+
+/* Précédent : ce qui a été fait la dernière fois. Passe à la ligne plutôt
+   que d'être rogné. */
+.session-set-row__prev {
+  min-width: 0;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: var(--fw-medium);
+  line-height: 1.25;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Précédent cliquable : un appui recopie ses valeurs dans la ligne */
+.session-set-row__prev--btn {
+  min-height: 44px;
+  padding: 0 2px;
+  background: none;
+  border: none;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.session-set-row__prev--btn:active {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+/* Champs : gros chiffres condensés, faciles à viser */
 .session-set-row__input {
-  flex: 1;
+  width: 100%;
   min-width: 0;
   height: 44px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-size: var(--text-base);
-  text-align: center;
-  padding: 0 var(--space-1);
-  outline: none;
   box-sizing: border-box;
-  transition: border-color 0.15s;
+  padding: 0 2px;
+  background: var(--surface-2);
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font-size: var(--num-m);
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  outline: none;
+  transition: box-shadow var(--duration-fast) var(--ease);
 }
 
 .session-set-row__input:focus {
-  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
-/* Hide number-input spin buttons — all browsers */
-.session-set-row__input[type="number"] {
-  appearance: textfield;
-  -moz-appearance: textfield;
+.session-set-row__input[data-field="duration"] {
+  font-size: 19px;
 }
 
-.session-set-row__input[type="number"]::-webkit-inner-spin-button,
-.session-set-row__input[type="number"]::-webkit-outer-spin-button {
-  display: none;
+/* Valeur fantôme (dernière fois, ou poids tapé plus haut) : grise, comme
+   toute valeur pas encore validée. */
+.session-set-row__input::placeholder {
+  color: var(--text-3);
+  opacity: 1;
 }
 
-/**
- * Checkmark button — marks a set as done.
- * Scales down on press for tactile feedback.
- */
-
-/* Zone fixe en fin de ligne : réserve la place du badge PR même quand il est
-   absent, pour que kg/réps restent alignés entre les lignes avec et sans PR. */
-.session-set-row__end {
-  width: 80px;
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
+.session-set-row__input:disabled {
+  opacity: 0.7;
 }
 
+/* Coche : tuile grise, puis aplat vert une fois la série faite */
 .session-set-row__check {
   width: 44px;
   height: 44px;
@@ -637,376 +633,34 @@
   align-items: center;
   justify-content: center;
   border: none;
-  background: transparent;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text-3);
+  font-size: 20px;
   cursor: pointer;
-  flex-shrink: 0;
-  font-size: 24px;
-  color: var(--text-disabled);
-  transition: color 0.15s, transform 0.15s;
+  transition: background var(--duration-fast) var(--ease), transform var(--duration-fast) var(--ease);
   -webkit-tap-highlight-color: transparent;
 }
 
 .session-set-row__check--checked {
-  color: var(--success);
+  background: var(--success);
+  color: var(--on-success);
 }
 
 .session-set-row__check:active {
-  transform: scale(0.9);
+  transform: scale(0.92);
 }
 
-/**
- * PR (personal record) badge — appears inline beside the check when the
- * logged weight/reps exceeds all previous bests.
- */
-.session-set-row__pr {
-  font-size: var(--text-xs);
-  font-weight: var(--fw-bold);
-  color: var(--warning);
-  background: var(--warning-dim);
-  border-radius: var(--radius-full);
-  padding: 1px var(--space-1);
-  white-space: nowrap;
-}
+/* --- Ligne de minuteur (repos placé entre deux séries) ------------------ */
 
-
-/* ==========================================================================
-   7. ADD SET BUTTON
-   ========================================================================== */
-
-/**
- * Ghost text button at the bottom of a set list.
- * Full-width so the tap target is generous; accent colour on interaction.
- */
-.session-add-set {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  width: 100%;
-  height: 44px;
-  margin-top: var(--space-2);
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--fw-semi);
-  cursor: pointer;
-  letter-spacing: 0.04em;
-  transition: color 0.15s;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.session-add-set:hover,
-.session-add-set:active {
-  color: var(--accent-text);
-}
-
-
-/* ==========================================================================
-   8. BOTTOM ACTIONS
-   ========================================================================== */
-
-/**
- * Container for the two end-of-session actions (add exercise + cancel).
- * Placed after all exercise blocks and before the window's padding-bottom.
- */
-.session__bottom-actions {
-  padding: var(--space-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-/**
- * "Add exercise" button — dashed border indicates an additive action;
- * accent on hover mirrors the sets-editor equivalent.
- */
-.session-add-exercise {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-2);
-  width: 100%;
-  height: 52px;
-  background: var(--bg-surface);
-  border: 1px dashed var(--border);
-  border-radius: var(--radius-md);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--fw-semi);
-  cursor: pointer;
-  box-sizing: border-box;
-  transition: border-color 0.15s, color 0.15s;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.session-add-exercise:hover,
-.session-add-exercise:active {
-  border-color: var(--accent);
-  color: var(--accent-text);
-}
-
-/**
- * "Cancel session" — danger text, lower opacity at rest so it doesn't
- * compete with the finish button in the header.
- */
-.session-cancel {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 100%;
-  height: 44px;
-  background: transparent;
-  border: none;
-  color: var(--danger);
-  font-size: var(--text-sm);
-  font-weight: var(--fw-semi);
-  cursor: pointer;
-  letter-spacing: 0.04em;
-  opacity: 0.7;
-  transition: opacity 0.15s;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.session-cancel:hover,
-.session-cancel:active {
-  opacity: 1;
-}
-
-
-/* ==========================================================================
-   9. SESSION SUMMARY MODAL
-   ========================================================================== */
-
-/**
- * Bottom-sheet modal shown when the user taps "Finish".
- * Extends the base .modal from layout.css:
- *   background: var(--bg-surface); border-radius: var(--radius-xl) var(--radius-xl) 0 0;
- * Overrides max-height for a taller, summary-optimised sheet.
- * Used inside a .modal-overlay (position: fixed, z-index: var(--z-modal)).
- */
-.session-summary {
-  background: var(--bg-surface);
-  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  width: 100%;
-  max-width: var(--max-width);
-  max-height: 90vh;  /* fallback pour navigateurs sans dvh */
-  max-height: 90dvh;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  position: absolute;
-  bottom: 0;
-  left: 0;
-}
-
-/* Centred header with workout-complete headline */
-.session-summary__header {
-  padding: var(--space-4);
-  text-align: center;
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-.session-summary__title {
-  font-size: var(--text-xl);
-  font-weight: var(--fw-bold);
-  color: var(--text);
-}
-
-/**
- * Key stats row (duration, volume, sets, PRs…).
- * Space-around distribution fills the width regardless of stat count.
- */
-.session-summary__stats {
-  display: flex;
-  gap: var(--space-4);
-  padding: var(--space-4);
-  border-bottom: 1px solid var(--border);
-  justify-content: space-around;
-  text-align: center;
-  flex-shrink: 0;
-}
-
-/* Label above the numeric value */
-.session-summary__stat-label {
-  display: block;
-  font-size: var(--text-xs);
-  font-weight: var(--fw-bold);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--text-secondary);
-  margin-bottom: var(--space-1);
-}
-
-/* The stat number itself */
-.session-summary__stat-value {
-  display: block;
-  font-size: var(--text-lg);
-  font-weight: var(--fw-bold);
-  color: var(--text);
-}
-
-/**
- * Scrollable exercise recap list.
- * max-height caps it so the footer close button is always visible.
- */
-.session-summary__exercises {
-  overflow-y: auto;
-  max-height: 40vh;
-  padding: var(--space-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  flex: 1;
-}
-
-.session-summary__empty {
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-}
-
-/* One exercise recap item — icon + text block */
-.session-summary__ex-item {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-}
-
-/* Mirrors .session-exercise__icon */
-.session-summary__ex-icon {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: var(--fw-bold);
-  font-size: var(--text-sm);
-}
-
-/* Exercise name in the recap */
-.session-summary__ex-name {
-  font-weight: var(--fw-semi);
-  color: var(--text);
-  font-size: var(--text-sm);
-}
-
-/* Best set or volume summary beneath the name */
-.session-summary__ex-best {
-  font-size: var(--text-xs);
-  color: var(--text-secondary);
-  margin-top: 2px;
-}
-
-/**
- * Footer — always visible at the bottom.
- * Safe-area padding ensures the close button clears the home indicator.
- */
-.session-summary__footer {
-  padding: var(--space-4);
-  padding-bottom: calc(var(--space-4) + var(--safe-bottom));
-  border-top: 1px solid var(--border);
-  flex-shrink: 0;
-}
-
-/* Primary close / save CTA */
-.session-summary__close-btn {
-  display: block;
-  width: 100%;
-  height: 52px;
-  background: var(--accent);
-  color: var(--on-accent);
-  border: none;
-  border-radius: var(--radius-md);
-  font-size: var(--text-base);
-  font-weight: var(--fw-bold);
-  letter-spacing: 0.05em;
-  cursor: pointer;
-  transition: opacity 0.15s;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.session-summary__close-btn:hover,
-.session-summary__close-btn:active {
-  opacity: 0.85;
-}
-
-
-/* ==========================================================================
-   10. TOAST ADDITIONS
-   ========================================================================== */
-
-/*
- * NOTE: .toast-container and .toast base styles are defined in layout.css.
- * Only additions / variants that are not already present are defined here.
- *
- * layout.css already provides:
- *   .toast-container  — fixed top-centre, z-index: var(--z-toast)
- *   .toast            — bg-elevated, border-strong, box-shadow, animation
- *   .toast--success   — border-color + color: var(--success)
- *   .toast--error     — border-color + color: var(--danger)
- *
- * Added here:
- *   .toast--visible   — explicit visible state (for JS-driven opacity toggle)
- *   .toast--warning   — warning colour variant (missing from layout.css)
- *
- * If the session overlay needs bottom-anchored toasts (above the nav) rather
- * than the default top position, swap .toast-container for
- * .toast-container--bottom defined below.
- */
-
-/* Explicit visible state — JS adds this class after inserting the element */
-.toast--visible {
-  opacity: 1;
-  transform: translateY(0);
-}
-
-/* Warning variant — matches .toast--success pattern */
-.toast--warning {
-  border-left: 3px solid var(--warning);
-  color: var(--warning);
-}
-
-/**
- * Alternative bottom-anchored toast container used inside the session overlay.
- * Sits above the bottom nav + safe area so it never overlaps controls.
- * Add this class alongside (or instead of) .toast-container when the session
- * needs its own notification stack.
- */
-.toast-container--bottom {
-  position: fixed;
-  bottom: calc(var(--nav-height) + var(--safe-bottom) + var(--space-3));
-  top: auto;
-  left: var(--space-4);
-  right: var(--space-4);
-  transform: none;
-  z-index: var(--z-toast);
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  pointer-events: none;
-  gap: var(--space-2);
-}
-
-
-/* ==========================================================================
-   7b. TIMER ROW (idle / done states within the sets table)
-   ========================================================================== */
-
-/**
- * Timer "set" row — shows a clock icon, duration, and a start button (idle)
- * or a check icon (done). When running, the row is replaced by .session-rest-bar.
- */
 .session-set-row--timer {
   gap: var(--space-2);
-  padding: var(--space-1) 0 var(--space-1) var(--space-2);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
   cursor: default;
 }
 
 .session-set-row__timer-icon {
-  min-width: 28px;
+  min-width: 24px;
   text-align: center;
   color: var(--accent-text);
   font-size: var(--text-base);
@@ -1015,6 +669,7 @@
 
 .session-set-row__timer-duration {
   flex: 1;
+  font-family: var(--font-mono);
   font-size: var(--text-sm);
   font-weight: var(--fw-semi);
   color: var(--accent-text);
@@ -1023,83 +678,395 @@
 
 .session-set-row__timer-start {
   min-height: 44px;
-  font-size: var(--text-xs);
-  font-weight: var(--fw-bold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--accent-text);
-  background: var(--accent-dim);
-  border: none;
-  border-radius: var(--radius-sm);
   padding: 0 var(--space-4);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  border: none;
+  border-radius: 12px;
+  font-size: var(--text-xs);
+  font-weight: var(--fw-heavy);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   cursor: pointer;
   flex-shrink: 0;
   -webkit-tap-highlight-color: transparent;
-  transition: opacity 0.15s;
 }
 
-.session-set-row__timer-start:active { opacity: 0.7; }
+.session-set-row__timer-start:active { opacity: 0.75; }
 
 .session-set-row__timer-remove {
   width: 44px;
   height: 44px;
+  padding: 0;
   background: none;
   border: none;
-  color: var(--text-muted);
+  border-radius: 12px;
+  color: var(--text-3);
   font-size: var(--text-base);
-  padding: 0;
   cursor: pointer;
   flex-shrink: 0;
-  line-height: 1;
   -webkit-tap-highlight-color: transparent;
-  transition: color 0.15s;
 }
-.session-set-row__timer-remove:active { color: var(--danger, #e55); }
+.session-set-row__timer-remove:active { color: var(--danger); }
 
 .session-set-row--timer-done {
-  opacity: 0.5;
+  opacity: 0.55;
   min-height: 44px;
 }
 
 .session-set-row__timer-check {
-  color: var(--success);
+  color: var(--success-text);
   font-size: 20px;
   padding: 0 var(--space-3);
 }
 
 
 /* ==========================================================================
-   10b. HEADER TIMER BUTTON — icône horloge / pill décompte
+   7. AJOUTER UNE SÉRIE · AJOUTER UN EXERCICE · ANNULER
    ========================================================================== */
 
-.session__btn-timer {
-  height: 44px;
-  min-width: 44px;
-  border-radius: var(--radius-full);
-  background: transparent;
-  border: none;
-  color: var(--text-secondary);
+.session-add-set {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
+  width: calc(100% - 8px);
+  min-height: 44px;
+  margin: var(--space-2) var(--space-1) 0;
+  padding: var(--space-1) var(--space-3);
+  background: var(--surface-1);
+  border: none;
+  border-radius: 12px;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-bold);
+  font-stretch: var(--wdth-semi);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
   cursor: pointer;
-  flex-shrink: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.session-add-set:active {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.session__bottom-actions {
+  padding: var(--space-6) var(--space-4) 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.session-add-exercise {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 52px;
+  background: var(--accent-soft);
+  border: none;
+  border-radius: 16px;
+  color: var(--accent-text);
+  font-size: var(--text-md);
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-semi);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.session-add-exercise:active { opacity: 0.8; }
+
+.session-cancel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 48px;
+  background: transparent;
+  border: none;
+  border-radius: 16px;
+  color: var(--danger);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-bold);
+  font-stretch: var(--wdth-semi);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.session-cancel:active { background: var(--danger-dim); }
+
+
+/* ==========================================================================
+   8. REPOS — ligne fine dans le tableau + panneau ancré en bas
+   #session-rest-timer reste à sa place dans le tableau (après la série
+   cochée) ; son panneau (.session-rest-bar__dock) est en position: fixed.
+   ========================================================================== */
+
+.session-rest-bar {
+  position: relative;
+  margin: 2px 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.session-rest-bar__inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px var(--space-2);
+  color: var(--accent-text);
+}
+
+.session-rest-bar__track,
+.session-rest-bar__progress {
+  display: block;
+  overflow: hidden;
+  background: var(--surface-3);
+}
+
+.session-rest-bar__track {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+}
+
+.session-rest-bar__fill {
+  display: block;
+  height: 100%;
+  width: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+  transition: width 0.95s linear;
+}
+
+.session-rest-bar__inline-time {
+  font-family: var(--font-mono);
   font-size: var(--text-sm);
   font-weight: var(--fw-semi);
   font-variant-numeric: tabular-nums;
-  -webkit-tap-highlight-color: transparent;
-  transition: opacity 0.15s;
-}
-.session__btn-timer:active { opacity: 0.7; }
-.session__btn-timer--running {
-  background: var(--accent);
-  color: var(--on-accent);
-  padding: 0 var(--space-3);
 }
 
+/* Panneau : la grosse cible de l'écran pendant le repos */
+.session-rest-bar__dock {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 15;
+  max-width: var(--max-width);
+  margin: 0 auto;
+  overflow: hidden;
+  padding: 0 var(--space-4) calc(var(--space-4) + var(--safe-bottom));
+  background: var(--surface-1);
+  border-radius: 26px 26px 0 0;
+  box-shadow: var(--shadow-sheet);
+  animation: rest-dock-in var(--duration-slow) var(--ease-out);
+}
+
+@keyframes rest-dock-in {
+  from { transform: translateY(100%); }
+  to   { transform: none; }
+}
+
+.session-rest-bar__progress {
+  height: 5px;
+  margin: 0 calc(-1 * var(--space-4)) 14px;
+}
+
+.session-rest-bar__progress .session-rest-bar__fill { border-radius: 0; }
+
+.session-rest-bar__main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.session-rest-bar__ring {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+
+.session-rest-bar__ring svg {
+  position: absolute;
+  inset: 0;
+}
+
+.session-rest-bar__ring-track,
+.session-rest-bar__ring-fill {
+  fill: none;
+  stroke-width: 6;
+}
+
+.session-rest-bar__ring-track { stroke: var(--surface-3); }
+
+.session-rest-bar__ring-fill {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.95s linear;
+}
+
+.session-rest-bar__ring i {
+  position: relative;
+  font-size: 21px;
+  color: var(--accent-text);
+}
+
+.session-rest-bar__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.session-rest-bar__label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-rest-bar__time {
+  font-size: 48px;
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-condensed);
+  line-height: 0.95;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+/* − · pause · + · IGNORER */
+.session-rest-bar__content {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1.3fr;
+  gap: var(--space-2);
+  margin-top: 14px;
+}
+
+.session-rest-bar__btn {
+  min-width: 44px;
+  min-height: 48px;
+  padding: 0 var(--space-1);
+  border: none;
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 17px;
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.session-rest-bar__btn:active { background: var(--surface-3); }
+
+.session-rest-bar__btn[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.session-rest-bar__btn--skip {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-sm);
+  font-stretch: var(--wdth-semi);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.session-rest-bar__btn--skip:active { background: var(--accent-hover); }
+
+/* En pause : le décompte ne bouge plus, la progression s'estompe */
+.session-rest-bar--paused .session-rest-bar__fill,
+.session-rest-bar--paused .session-rest-bar__ring-fill {
+  opacity: 0.45;
+  transition: none;
+}
+
+/* Terminé : tout passe au vert quelques secondes */
+.session-rest-bar--done .session-rest-bar__fill   { background: var(--success); }
+.session-rest-bar--done .session-rest-bar__ring-fill { stroke: var(--success); }
+.session-rest-bar--done .session-rest-bar__time,
+.session-rest-bar--done .session-rest-bar__inline,
+.session-rest-bar--done .session-rest-bar__ring i { color: var(--success-text); }
+
+
 /* ==========================================================================
-   10c. TIMER MODAL — minuteur plein écran (image 7 : choix / image 8 : ring)
+   9. BANDEAU « NOUVEAU PR ! »
+   ========================================================================== */
+
+@keyframes pr-pop {
+  0%   { transform: translateY(-18px) scale(0.92); opacity: 0; }
+  60%  { transform: translateY(2px) scale(1.03);   opacity: 1; }
+  100% { transform: none;                          opacity: 1; }
+}
+
+.session-pr-banner {
+  position: fixed;
+  top: calc(var(--safe-top) + 72px);
+  left: var(--space-3);
+  right: var(--space-3);
+  z-index: 30;
+  max-width: calc(var(--max-width) - var(--space-6));
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--gold);
+  color: var(--on-gold);
+  box-shadow: var(--shadow-float);
+  animation: pr-pop 560ms var(--ease-spring) both;
+  cursor: pointer;
+}
+
+.session-pr-banner__icon {
+  font-size: 32px;
+  transform: rotate(-8deg);
+  flex-shrink: 0;
+}
+
+.session-pr-banner__text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.session-pr-banner__title {
+  font-size: 24px;
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-condensed);
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.session-pr-banner__detail {
+  font-size: var(--text-md);
+  font-weight: var(--fw-medium);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+
+/* ==========================================================================
+   10. BOUTON MINUTEUR (en-tête) → FENÊTRE DU MINUTEUR
    ========================================================================== */
 
 /* L'overlay est le conteneur qui défile : la fenêtre est posée (par JS) à la
@@ -1124,22 +1091,21 @@
 .timer-modal__header {
   display: flex;
   align-items: center;
-  padding: 6px var(--space-3);
-  padding-top: calc(6px + var(--safe-top));
-  gap: var(--space-2);
-  border-bottom: 1px solid var(--border);
-  height: calc(56px + var(--safe-top));
-  box-sizing: border-box;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  padding-top: calc(var(--space-2) + var(--safe-top));
   flex-shrink: 0;
 }
 
 .timer-modal__close {
   width: 44px;
   height: 44px;
-  border-radius: var(--radius-full);
-  background: transparent;
+  order: 2;
+  margin-left: auto;
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
   border: none;
-  color: var(--text-secondary);
+  color: var(--text);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1148,20 +1114,26 @@
   flex-shrink: 0;
   -webkit-tap-highlight-color: transparent;
 }
-.timer-modal__close:active { opacity: 0.7; }
+.timer-modal__close:active { background: var(--surface-3); }
 
 .timer-modal__title {
-  flex: 1;
   margin: 0;
-  font-size: var(--text-base);
-  font-weight: var(--fw-semi);
+  font-size: var(--text-xl);
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-semi);
+  text-transform: uppercase;
   color: var(--text);
+}
+
+.timer-modal__title::after {
+  content: '.';
+  color: var(--accent-text);
 }
 
 .timer-modal__hint {
   font-size: var(--text-sm);
-  color: var(--text-secondary);
-  padding: var(--space-4);
+  color: var(--text-2);
+  padding: 0 var(--space-4) var(--space-2);
   margin: 0;
   flex-shrink: 0;
 }
@@ -1176,69 +1148,71 @@
 }
 
 .timer-modal__body .timer-modal__hint {
-  padding: var(--space-4) 0 0;
+  padding: 0;
 }
 
 .timer-modal__label {
-  margin: var(--space-5) 0 var(--space-2);
-  font-size: var(--text-xs);
-  font-weight: var(--fw-bold);
-  letter-spacing: 0.08em;
+  margin: 22px 0 var(--space-2);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--text-secondary);
+  color: var(--text-3);
 }
 
 .timer-modal__grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--space-2);
 }
 
-/* Bouton de durée : un appui lance le décompte */
+/* Durée : pilule, un appui lance le décompte */
 .timer-modal__preset {
-  min-height: 48px;
-  padding: 0 var(--space-3);
-  background: var(--bg-surface);
+  min-width: 72px;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  background: var(--surface-2);
   color: var(--text);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  font-size: var(--text-base);
-  font-weight: var(--fw-semi);
+  border: none;
+  border-radius: var(--radius-full);
+  font-size: 18px;
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-  transition: opacity 0.15s;
 }
-.timer-modal__preset:active { opacity: 0.8; }
+.timer-modal__preset:active { background: var(--surface-3); }
 
+/* Repos par défaut : cerclé d'accent */
 .timer-modal__preset--default {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 
-/* Durée personnalisée : bouton de durée + bouton de suppression accolés */
+/* Durée personnalisée : pilule coupée en deux (lancer | supprimer) */
 .timer-modal__custom {
   display: flex;
   min-width: 0;
 }
 
 .timer-modal__custom .timer-modal__preset {
-  flex: 1;
-  min-width: 0;
-  border-right: none;
-  border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+  border-radius: var(--radius-full) 0 0 var(--radius-full);
+  padding-right: var(--space-3);
 }
 
 .timer-modal__custom-remove {
   width: 44px;
-  min-height: 48px;
+  min-height: 44px;
   flex-shrink: 0;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  color: var(--text-muted);
-  font-size: var(--text-base);
+  background: var(--surface-2);
+  border: none;
+  border-left: 1px solid var(--line);
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
+  color: var(--text-3);
+  font-size: var(--text-sm);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
@@ -1249,7 +1223,7 @@
   margin: 0;
   font-size: var(--text-sm);
   line-height: 1.4;
-  color: var(--text-secondary);
+  color: var(--text-2);
 }
 
 .timer-modal__note { margin-top: var(--space-3); }
@@ -1264,7 +1238,7 @@
 .timer-modal__field {
   display: flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: 6px;
   flex: 1 1 0;
   min-width: 0;
 }
@@ -1274,12 +1248,13 @@
   min-width: 0;
   width: 100%;
   height: 48px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1.5px solid transparent;
+  border-radius: 12px;
   color: var(--text);
-  font-size: var(--text-lg);
-  font-weight: var(--fw-semi);
+  font-size: var(--num-m);
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
   text-align: center;
   outline: none;
   box-sizing: border-box;
@@ -1292,8 +1267,9 @@
 
 .timer-modal__unit {
   flex-shrink: 0;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-3);
 }
 
 .timer-modal__custom-start {
@@ -1303,10 +1279,11 @@
   padding: 0 var(--space-3);
   background: var(--accent);
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-lg);
   color: var(--on-accent);
   font-size: var(--text-sm);
-  font-weight: var(--fw-bold);
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-semi);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   cursor: pointer;
@@ -1337,6 +1314,7 @@
   accent-color: var(--accent);
 }
 
+/* État « décompte » : anneau et chiffres géants */
 .timer-modal__ring-wrap {
   flex: 1;
   display: flex;
@@ -1347,191 +1325,108 @@
 }
 
 .timer-modal__svg {
-  width: min(68vw, 300px);
-  height: min(68vw, 300px);
+  width: min(64vw, 280px);
+  height: min(64vw, 280px);
 }
 
 .timer-modal__track {
   fill: none;
-  stroke: var(--border);
-  stroke-width: 8;
+  stroke: var(--surface-3);
+  stroke-width: 13;
 }
 
 .timer-modal__progress {
   fill: none;
   stroke: var(--accent);
-  stroke-width: 8;
+  stroke-width: 13;
   stroke-linecap: round;
   transition: stroke-dashoffset 0.95s linear;
 }
 
-/* Countdown inside ring (running state) */
 .timer-modal__countdown {
   position: absolute;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: var(--space-1);
+  gap: 6px;
 }
 
 .timer-modal__time {
-  font-size: clamp(40px, 12vw, 64px);
-  font-weight: var(--fw-bold);
+  font-size: clamp(52px, 17vw, var(--num-xl));
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-condensed);
   font-variant-numeric: tabular-nums;
+  line-height: 0.9;
   color: var(--text);
-  line-height: 1;
   transition: color 0.3s;
 }
 
 .timer-modal__total {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.1em;
+  color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
 
-/* Done state */
 .timer-modal--done .timer-modal__progress { stroke: var(--success); }
-.timer-modal--done .timer-modal__time     { color: var(--success); }
+.timer-modal--done .timer-modal__time     { color: var(--success-text); }
 
-/* Bottom action bar (running state) */
 .timer-modal__actions {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: 1fr 1fr 1.3fr;
+  gap: var(--space-2);
   padding: var(--space-4);
   padding-bottom: calc(var(--space-4) + var(--safe-bottom, 0px));
-  gap: var(--space-3);
   flex-shrink: 0;
 }
 
 .timer-modal__adj {
-  flex: 1;
-  height: 44px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  min-height: 52px;
+  background: var(--surface-2);
+  border: none;
+  border-radius: 16px;
   color: var(--text);
-  font-size: var(--text-sm);
-  font-weight: var(--fw-semi);
+  font-size: 19px;
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.timer-modal__adj:active { opacity: 0.7; }
+.timer-modal__adj:active { background: var(--surface-3); }
 
 .timer-modal__skip {
-  flex: 1.5;
-  height: 44px;
+  min-height: 52px;
   background: var(--accent);
   border: none;
-  border-radius: var(--radius-sm);
+  border-radius: 16px;
   color: var(--on-accent);
-  font-size: var(--text-sm);
-  font-weight: var(--fw-bold);
+  font-size: var(--text-md);
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-semi);
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
-.timer-modal__skip:active { opacity: 0.8; }
-
-/* ==========================================================================
-   11. REST TIMER — barre inline dans le tableau de séries
-   ========================================================================== */
-
-/**
- * Barre pleine largeur insérée dans .session-sets après la dernière série
- * complétée. Montre le temps restant via un remplissage qui se vide de droite.
- */
-.session-rest-bar {
-  position: relative;
-  height: 48px;
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  margin: var(--space-1) 0;
-  -webkit-tap-highlight-color: transparent;
-}
-
-/** Fond translucide toujours visible */
-.session-rest-bar::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: var(--accent);
-  opacity: 0.12;
-}
-
-/** Remplissage plein-accent représentant le temps RESTANT (démarre à 100 %) */
-.session-rest-bar__fill {
-  position: absolute;
-  top: 0; left: 0; bottom: 0;
-  background: var(--accent);
-  opacity: 0.28;
-  width: 100%;
-  transition: width 0.95s linear;
-}
-
-/** Contenu centré superposé au remplissage */
-.session-rest-bar__content {
-  position: relative;
-  display: flex;
-  align-items: center;
-  height: 100%;
-  padding: 0 var(--space-2);
-}
-
-/** Décompte centré — grands chiffres tabulaires */
-.session-rest-bar__time {
-  flex: 1;
-  text-align: center;
-  font-size: var(--text-base);
-  font-weight: var(--fw-bold);
-  color: var(--accent-text);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-}
-
-/** Boutons +1:00 et IGNORER flanquant le décompte */
-.session-rest-bar__btn {
-  font-size: var(--text-xs);
-  font-weight: var(--fw-semi);
-  color: var(--accent-text);
-  background: none;
-  border: none;
-  cursor: pointer;
-  min-width: 56px;
-  min-height: 44px;
-  padding: 0 var(--space-2);
-  white-space: nowrap;
-  text-transform: uppercase;
-  opacity: 0.8;
-  -webkit-tap-highlight-color: transparent;
-  transition: opacity 0.15s;
-}
-
-.session-rest-bar__btn:active { opacity: 1; }
-
-/** État terminé — passe au vert */
-.session-rest-bar--done .session-rest-bar__fill  { background: var(--success); }
-.session-rest-bar--done .session-rest-bar__time  { color: var(--success); }
-.session-rest-bar--done .session-rest-bar__btn   { color: var(--success); }
+.timer-modal__skip:active { background: var(--accent-hover); }
 
 
 /* ==========================================================================
-   12. POPUP SÉLECTION DU TYPE DE SÉRIE
+   11. MENU « TYPE DE SÉRIE »
+   Carte flottante positionnée (fixed) par JS sous le bouton de type.
    ========================================================================== */
 
-/**
- * Petite carte flottante positionnée en fixed via JS (getBoundingClientRect)
- * sous le badge de type. Présente les 4 options : Normal / Échauffement /
- * Série dégressive / Échec.
- */
 .session-type-popup {
   position: fixed;
   z-index: calc(var(--z-session) + 5);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  border-radius: var(--radius-lg);
   overflow: hidden;
-  box-shadow: var(--shadow-md);
-  min-width: 200px;
+  box-shadow: var(--shadow-float);
+  min-width: 220px;
+  padding: var(--space-1) 0;
   animation: menu-in var(--duration-fast) var(--ease-out);
 }
 
@@ -1540,7 +1435,7 @@
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-2) var(--space-4);
   background: none;
   border: none;
   cursor: pointer;
@@ -1553,74 +1448,63 @@
 }
 
 .session-type-popup__item:hover,
-.session-type-popup__item:active { background: var(--border); }
+.session-type-popup__item:active { background: var(--surface-3); }
 
-/** Petit badge coloré avec l'abréviation */
+/* Pastille avec la lettre du type */
 .session-type-popup__abbr {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-  font-weight: var(--fw-bold);
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-md);
+  background: var(--surface-1);
+  font-size: 16px;
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-condensed);
   flex-shrink: 0;
 }
 
-.session-type-popup__item[data-type="normal"]  .session-type-popup__abbr { background: var(--bg-input);     color: var(--text); }
-.session-type-popup__item[data-type="warmup"]  .session-type-popup__abbr { background: var(--warning-dim);  color: var(--warning); }
-.session-type-popup__item[data-type="drop"]    .session-type-popup__abbr { background: var(--danger-dim);   color: var(--danger); }
-.session-type-popup__item[data-type="failure"] .session-type-popup__abbr { background: var(--accent-dim);   color: var(--accent); }
+.session-type-popup__item[data-type="normal"]  .session-type-popup__abbr { color: var(--text); }
+.session-type-popup__item[data-type="warmup"]  .session-type-popup__abbr { color: var(--set-w); }
+.session-type-popup__item[data-type="drop"]    .session-type-popup__abbr { color: var(--set-d); }
+.session-type-popup__item[data-type="failure"] .session-type-popup__abbr { color: var(--set-f); }
 
 .session-type-popup__divider {
   border: none;
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
   margin: var(--space-1) 0;
 }
 
 .session-type-popup__abbr--timer {
-  background: var(--bg-input);
-  color: var(--text-secondary);
+  color: var(--accent-text);
 }
+
 
 /* ==========================================================================
-   13. CALCULATEUR DE DISQUES (plate calculator)
+   12. CALCULATEUR DE DISQUES (feuille basse dans #modal-overlay)
    ========================================================================== */
 
-/**
- * Bottom-sheet affichée dans #modal-overlay (même pattern que .session-summary).
- * Champ poids total + sélecteur de barre + résultat en badges par côté.
- */
-.plate-calc {
-  background: var(--bg-surface);
-  border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-  width: 100%;
-  max-width: var(--max-width);
-  max-height: 90vh;  /* fallback pour navigateurs sans dvh */
-  max-height: 90dvh;
-  overflow-y: auto;
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  padding-bottom: calc(var(--space-4) + var(--safe-bottom));
-}
-
-/* En-tête : titre + bouton fermer */
 .plate-calc__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--border);
 }
 
 .plate-calc__title {
-  font-size: var(--text-lg);
-  font-weight: var(--fw-bold);
-  color: var(--text);
   margin: 0;
+  font-size: var(--text-xl);
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-semi);
+  line-height: 1.1;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.plate-calc__title::after {
+  content: '.';
+  color: var(--accent-text);
 }
 
 .plate-calc__close {
@@ -1631,9 +1515,9 @@
   align-items: center;
   justify-content: center;
   border: none;
-  background: transparent;
-  border-radius: var(--radius-full);
-  color: var(--text-secondary);
+  background: var(--surface-2);
+  border-radius: var(--radius-lg);
+  color: var(--text);
   font-size: var(--text-lg);
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
@@ -1642,313 +1526,499 @@
 .plate-calc__body {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-4);
+  gap: var(--space-3);
+  padding-top: var(--space-2);
 }
 
-/* Libellés de champ — même style que les en-têtes de colonnes des séries */
 .plate-calc__label {
-  font-size: var(--text-xs);
-  font-weight: var(--fw-bold);
-  letter-spacing: 0.08em;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--text-secondary);
-  margin-top: var(--space-2);
+  color: var(--text-3);
 }
 
-/* Poids total calculé — gros chiffres, mis à jour en direct */
+/* Poids total : le héros de la feuille */
 .plate-calc__total-row {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
+  flex-direction: column;
+  gap: 6px;
 }
 
 .plate-calc__total {
-  font-size: 28px;
-  font-weight: var(--fw-bold);
-  color: var(--text);
+  font-size: clamp(56px, 19vw, 76px);
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-condensed);
+  line-height: 0.9;
   font-variant-numeric: tabular-nums;
+  color: var(--text);
   white-space: nowrap;
 }
 
-/* Sélecteur de barre — boutons segmentés */
+.plate-calc__unit {
+  font-size: 26px;
+  font-weight: var(--fw-heavy);
+  color: var(--text-3);
+}
+
+.plate-calc__side {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* Barre : contrôle segmenté */
 .plate-calc__bars {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-2);
 }
 
 .plate-calc__bar {
-  flex: 1;
-  min-width: 56px;
-  height: 44px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  font-weight: var(--fw-semi);
+  min-width: 44px;
+  min-height: 44px;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-md);
+  color: var(--text-2);
+  font-size: 17px;
+  font-weight: var(--fw-bold);
+  font-stretch: var(--wdth-condensed);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .plate-calc__bar--active {
-  background: var(--accent-dim);
-  border-color: var(--accent);
-  color: var(--accent-text);
+  background: var(--surface-1);
+  color: var(--text);
+  font-weight: var(--fw-heavy);
+  box-shadow: var(--shadow-sm);
 }
 
-/* --- Palette de disques (tap = ajouter un disque par côté) --------------- */
+/* Couleurs IWF des disques : identiques dans les deux thèmes */
+.plate--25   { background: var(--plate-25);   color: #fff; }
+.plate--20   { background: var(--plate-20);   color: #fff; }
+.plate--15   { background: var(--plate-15);   color: oklch(0.25 0.04 90); }
+.plate--10   { background: var(--plate-10);   color: #fff; }
+.plate--5    { background: var(--plate-5);    color: oklch(0.25 0.01 250); }
+.plate--2-5  { background: var(--plate-2-5);  color: #fff; box-shadow: inset 0 0 0 1px oklch(1 0 0 / .18); }
+.plate--1-25 { background: var(--plate-1-25); color: oklch(0.25 0.01 250); }
 
+/* Palette : tuiles 4 colonnes, pastille de couleur + poids + nombre par côté */
 .plate-calc__palette {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-2);
 }
 
-/* Disque rond — couleurs officielles de compétition, codées en dur (couleurs
-   du monde réel, identiques dans les deux thèmes). Le texte est choisi par
-   disque pour rester lisible sur chaque couleur. */
+.plate-calc__plate,
+.plate-calc__reset {
+  position: relative;
+  min-height: 64px;
+  border-radius: 16px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
 .plate-calc__plate {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  border: none;
-  display: inline-flex;
+  display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  font-size: var(--text-sm);
-  font-weight: var(--fw-bold);
+  gap: 3px;
+  border: none;
+  background: var(--surface-2);
+  color: var(--text);
+  transition: transform var(--duration-fast) var(--ease);
+}
+
+.plate-calc__plate:active { transform: scale(0.95); }
+
+.plate-calc__dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+}
+
+.plate-calc__plate-w {
+  font-size: 17px;
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
   font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  flex-shrink: 0;
-  box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.22);
-  -webkit-tap-highlight-color: transparent;
-  transition: transform 0.1s;
 }
 
-.plate-calc__plate:active {
-  transform: scale(0.92);
+.plate-calc__count {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: var(--fw-semi);
+  color: var(--accent-text);
 }
 
-/* Couleurs IPF/IWF : 25 rouge, 20 bleu, 15 jaune, 10 vert, 5 blanc/gris,
-   2.5 noir, 1.25 chromé */
-.plate--25   { background: #d64040; color: #fff; }
-.plate--20   { background: #2f6fd0; color: #fff; }
-.plate--15   { background: #e6b820; color: #3a2f05; }
-.plate--10   { background: #3fae62; color: #fff; }
-.plate--5    { background: #d8dbe0; color: #2b2f36; }
-.plate--2-5  { background: #23262c; color: #fff; box-shadow: inset 0 0 0 4px rgba(255, 255, 255, 0.28); }
-.plate--1-25 { background: #9aa0aa; color: #23262c; }
-
-/* --- Barre graphique « par côté » (tap sur un disque = le retirer) -------- */
+.plate-calc__reset {
+  display: grid;
+  place-items: center;
+  border: 1.5px dashed var(--surface-3);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 20px;
+}
 
 .plate-calc__stack-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
 }
 
-.plate-calc__reset {
-  background: none;
-  border: none;
-  color: var(--text-secondary);
+.plate-calc__seq {
+  margin: 0;
+  text-align: center;
+  font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-weight: var(--fw-semi);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  cursor: pointer;
-  min-height: 44px;
-  padding: 0 var(--space-2);
-  margin-right: calc(-1 * var(--space-2));
-  -webkit-tap-highlight-color: transparent;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
 }
 
-/* Vue latérale : le manche traverse toute la largeur (::before), le bloc de
-   gauche porte le poids de la barre, puis l'épaulement et les disques.
-   Acier gris fixe (#6e7686) : lisible sur les deux thèmes, comme les
-   couleurs IPF des disques. */
+/* Vue latérale de la barre : manche, butée, disques du plus lourd au plus
+   léger (taper un disque le retire), bout de manche. */
 .barbell {
   position: relative;
   display: flex;
   align-items: center;
-  height: 132px;
+  gap: 3px;
+  height: 160px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-xl);
+  background: var(--bg);
   overflow-x: auto;
   overflow-y: hidden;
   -webkit-overflow-scrolling: touch;
 }
 
-.barbell::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 50%;
-  height: 12px;
-  transform: translateY(-50%);
-  background: #6e7686;
-  border-radius: 3px;
-}
-
-/* Extrémité gauche : bloc épais portant le poids de la barre */
 .barbell__bar-end {
-  position: relative;
-  z-index: 1;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  height: 38px;
+  height: 22px;
   padding: 0 var(--space-3);
-  background: #6e7686;
-  border-radius: var(--radius-sm);
+  background: var(--plate-bar);
+  border-radius: 3px;
   color: #fff;
-  font-size: var(--text-sm);
-  font-weight: var(--fw-bold);
-  font-variant-numeric: tabular-nums;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: var(--fw-semi);
   white-space: nowrap;
 }
 
-/* Épaulement : butée contre laquelle s'appuient les disques */
 .barbell__collar {
-  position: relative;
-  z-index: 1;
   flex-shrink: 0;
-  width: 10px;
-  height: 48px;
-  margin-left: var(--space-3);
-  background: #6e7686;
+  width: 12px;
+  height: 40px;
   border-radius: 3px;
+  background: oklch(0.72 0.01 250);
 }
 
 .barbell__plates {
-  position: relative;
-  z-index: 1;
   display: flex;
   align-items: center;
   gap: 3px;
-  margin-left: 3px;
   flex-shrink: 0;
 }
 
-/* Disque vu de profil : rectangle vertical arrondi, chiffre vertical
-   (lecture de bas en haut). Hauteur/largeur proportionnelles au disque. */
+.barbell__sleeve {
+  flex: 1;
+  min-width: 24px;
+  height: 12px;
+  background: var(--plate-bar);
+  border-radius: 0 6px 6px 0;
+}
+
+/* Disque vu de profil : rectangle arrondi, sans chiffre (la suite des
+   poids est écrite dessous, chaque disque a son libellé accessible) */
 .barbell__plate {
   border: none;
-  border-radius: 6px;
-  writing-mode: vertical-rl;
-  transform: rotate(180deg);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 12px;
-  font-weight: var(--fw-bold);
-  font-variant-numeric: tabular-nums;
+  border-radius: 5px;
+  font-size: 0;
   cursor: pointer;
   flex-shrink: 0;
-  box-shadow: none;
   -webkit-tap-highlight-color: transparent;
 }
 
-.barbell__plate:active {
-  opacity: 0.8;
-}
+.barbell__plate:active { opacity: 0.8; }
 
-.barbell__plate.plate--25   { height: 116px; width: 30px; }
-.barbell__plate.plate--20   { height: 108px; width: 28px; }
-.barbell__plate.plate--15   { height: 94px;  width: 24px; }
-.barbell__plate.plate--10   { height: 78px;  width: 21px; }
-.barbell__plate.plate--5    { height: 60px;  width: 17px; }
-.barbell__plate.plate--2-5  { height: 46px;  width: 15px; box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.28); }
-.barbell__plate.plate--1-25 { height: 36px;  width: 13px; }
+.barbell__plate.plate--25   { height: 132px; width: 26px; }
+.barbell__plate.plate--20   { height: 124px; width: 24px; }
+.barbell__plate.plate--15   { height: 112px; width: 22px; }
+.barbell__plate.plate--10   { height: 100px; width: 18px; }
+.barbell__plate.plate--5    { height: 76px;  width: 14px; }
+.barbell__plate.plate--2-5  { height: 60px;  width: 12px; }
+.barbell__plate.plate--1-25 { height: 50px;  width: 10px; }
 
 
 /* ==========================================================================
-   14. VAGUE 3 — saisie par catégorie, valeurs fantômes, repos, titre, routine
+   13. SÉANCE TERMINÉE — écran plein : trophée, chiffres, meilleures séries
    ========================================================================== */
 
-/* Colonne de saisie (KG, +KG, RÉPS, DURÉE, KM…) : une par champ de la
-   catégorie de l'exercice, même largeur que le champ en dessous. */
-.session-sets__col-field {
-  flex: 1;
-  min-width: 0;
-  text-align: center;
+.modal.session-summary {
+  position: fixed;
+  inset: 0;
+  max-width: none;
+  max-height: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--space-5) + var(--safe-top)) var(--space-5) calc(var(--space-5) + var(--safe-bottom));
+  overflow-y: auto;
 }
 
-/* « Précédent » cliquable : un appui recopie ses valeurs dans la ligne.
-   Même apparence que le texte, cible de 44 px de haut. */
-.session-set-row__prev--btn {
-  min-width: 0;
-  min-height: 44px;
-  padding: 0 2px;
-  background: none;
-  border: none;
-  border-radius: var(--radius-sm);
-  font-family: inherit;
-  color: var(--text-secondary);
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
+.session-summary > * {
+  width: 100%;
+  max-width: var(--max-width);
+  margin-left: auto;
+  margin-right: auto;
 }
 
-.session-set-row__prev--btn:active {
-  background: var(--bg-input);
+.session-summary__header {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.session-summary__trophy {
+  width: 72px;
+  height: 72px;
+  border-radius: 22px;
+  background: var(--gold);
+  color: var(--on-gold);
+  display: grid;
+  place-items: center;
+  font-size: 36px;
+  transform: rotate(-6deg);
+  animation: pr-pop 560ms var(--ease-spring) both;
+}
+
+.session-summary__title {
+  margin-top: var(--space-5);
+  font-size: clamp(28px, 8.6vw, 34px);
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-expanded);
+  line-height: 0.95;
+  letter-spacing: -0.02em;
+  text-transform: uppercase;
   color: var(--text);
 }
 
-/* Valeur fantôme (dernière fois, ou poids tapé plus haut) : grise, comme
-   toute valeur pas encore validée. */
-.session-set-row__input::placeholder {
-  color: var(--text-disabled);
-  opacity: 1;
+.session-summary__title::after {
+  content: '.';
+  color: var(--accent-text);
 }
 
-/* Titre de la séance : bouton qui ouvre « Modifier la séance » */
-.session__name-btn {
-  flex: 1;
+.session-summary__when {
+  margin-top: 10px;
+  font-size: var(--text-md);
+  color: var(--text-2);
+}
+
+.session-summary__stats {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr 0.8fr;
+  gap: var(--space-2);
+  margin-top: 22px;
+}
+
+.session-summary__stat {
   min-width: 0;
-  min-height: 44px;
+  padding: var(--space-3);
+  border-radius: 18px;
+  background: var(--surface-1);
+}
+
+.session-summary__stat-label {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.session-summary__stat-value {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: 26px;
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-condensed);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Records : la seule tuile dorée */
+.session-summary__stat--gold { background: var(--gold-soft); }
+.session-summary__stat--gold .session-summary__stat-label,
+.session-summary__stat--gold .session-summary__stat-value { color: var(--gold-text); }
+
+.session-summary__exercises {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  margin-top: 22px;
+}
+
+.session-summary__list-title {
+  margin-bottom: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.session-summary__empty {
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+
+.session-summary__ex-item {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: 0;
-  background: none;
+  gap: 10px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.session-summary__ex-item:last-child { border-bottom: none; }
+
+.session-summary__ex-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-md);
+  font-weight: var(--fw-medium);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.session-summary__ex-best {
+  flex-shrink: 0;
+  max-width: 55%;
+  text-align: right;
+  font-size: 18px;
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+/* « Meilleure série : » reste dans le texte (lecteurs d'écran, tests) mais
+   ne s'affiche pas : la liste a déjà son titre. */
+.session-summary__ex-best-label {
+  font-size: 0;
+}
+
+/* Routine à mettre à jour, ou séance libre à garder comme routine */
+.session-summary__routine {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: var(--space-5);
+}
+
+.session-summary__routine-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-3);
+}
+
+.session-summary__routine-text--done {
+  color: var(--success-text);
+  font-weight: var(--fw-bold);
+}
+
+.session-summary__routine-btn {
+  min-height: 56px;
+  padding: 0 var(--space-4);
+  background: var(--accent);
   border: none;
+  border-radius: 18px;
+  color: var(--on-accent);
+  font-size: var(--text-md);
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-semi);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   font-family: inherit;
-  text-align: left;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 
-.session__name-btn .session__name {
-  flex: 0 1 auto;
+.session-summary__routine-btn:disabled {
+  opacity: 0.5;
 }
 
-.session__name-icon {
-  flex-shrink: 0;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
+.session-summary__footer {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
 }
 
-/* Note de séance, rappelée sous le titre */
-.session__note {
-  margin: 0;
-  padding: 0 var(--space-4) var(--space-3);
-  font-size: var(--text-sm);
-  line-height: 1.4;
-  color: var(--text-secondary);
-  white-space: pre-line;
-  overflow-wrap: anywhere;
+/* « Terminé » : action principale, sauf quand une routine est proposée
+   (le bouton d'accent est alors « Mettre à jour la routine ») */
+.session-summary__close-btn {
+  display: block;
+  width: 100%;
+  min-height: 56px;
+  background: var(--accent);
+  color: var(--on-accent);
+  border: none;
+  border-radius: 18px;
+  font-size: var(--text-md);
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-semi);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
-/* Fenêtres « Modifier la séance » et « Minuteurs de repos » */
-.session-edit__title {
-  margin: 0 0 var(--space-3);
-  font-size: var(--text-lg);
+.session-summary:has(.session-summary__routine-btn) .session-summary__close-btn {
+  min-height: 48px;
+  background: var(--surface-2);
+  color: var(--text);
+  text-transform: none;
+  letter-spacing: 0;
+  font-stretch: normal;
   font-weight: var(--fw-bold);
+}
+
+
+/* ==========================================================================
+   14. FENÊTRES « MODIFIER LA SÉANCE » ET « MINUTEURS DE REPOS »
+   ========================================================================== */
+
+.session-edit__title {
+  margin: 0 0 var(--space-4);
+  font-size: var(--text-xl);
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-semi);
+  line-height: 1.1;
+  text-transform: uppercase;
   color: var(--text);
 }
 
@@ -1956,13 +2026,13 @@
   margin: 0 0 var(--space-3);
   font-size: var(--text-sm);
   line-height: 1.4;
-  color: var(--text-secondary);
+  color: var(--text-2);
 }
 
 .session-edit__field {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: 6px;
   margin-bottom: var(--space-3);
 }
 
@@ -1974,19 +2044,30 @@
 }
 
 .session-edit__label {
-  font-size: var(--text-sm);
-  font-weight: var(--fw-semi);
-  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.session-edit__field--inline .session-edit__label {
+  font-family: var(--font);
+  font-size: var(--text-md);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text);
 }
 
 .session-edit__input {
   width: 100%;
-  min-height: 44px;
+  min-height: 48px;
   box-sizing: border-box;
   padding: var(--space-2) var(--space-3);
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  border: 1.5px solid transparent;
+  border-radius: var(--radius-lg);
   color: var(--text);
   font-size: var(--text-base);
   font-family: inherit;
@@ -1998,7 +2079,7 @@
 }
 
 .session-edit__input::placeholder {
-  color: var(--text-disabled);
+  color: var(--text-3);
   opacity: 1;
 }
 
@@ -2006,6 +2087,9 @@
   width: 96px;
   flex-shrink: 0;
   text-align: center;
+  font-size: 20px;
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-condensed);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2022,7 +2106,7 @@
 
 .session-edit__actions {
   display: flex;
-  gap: var(--space-3);
+  gap: var(--space-2);
   margin-top: var(--space-4);
 }
 
@@ -2031,72 +2115,31 @@
   min-height: 48px;
   padding: 0 var(--space-3);
   border: none;
-  border-radius: var(--radius-md);
-  font-size: var(--text-base);
-  font-weight: var(--fw-semi);
+  border-radius: 16px;
+  font-size: var(--text-md);
+  font-weight: var(--fw-bold);
   font-family: inherit;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 
 .session-edit__btn--cancel {
-  background: var(--bg-input);
+  background: var(--surface-2);
   color: var(--text);
 }
 
 .session-edit__btn--save {
   background: var(--accent);
   color: var(--on-accent);
+  font-weight: var(--fw-heavy);
+  font-stretch: var(--wdth-semi);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
-/* Barre de repos en pause : le remplissage s'efface, le temps ne bouge plus */
-.session-rest-bar--paused .session-rest-bar__fill {
-  opacity: 0.14;
-  transition: none;
-}
 
-/* Résumé : routine à mettre à jour, ou séance libre à garder comme routine */
-.session-summary__routine {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border-top: 1px solid var(--border);
-}
-
-.session-summary__routine-text {
-  margin: 0;
-  font-size: var(--text-sm);
-  line-height: 1.4;
-  color: var(--text-secondary);
-}
-
-.session-summary__routine-text--done {
-  color: var(--success);
-  font-weight: var(--fw-semi);
-}
-
-.session-summary__routine-btn {
-  min-height: 44px;
-  padding: 0 var(--space-3);
-  background: transparent;
-  border: 1px solid var(--accent);
-  border-radius: var(--radius-md);
-  color: var(--accent-text);
-  font-size: var(--text-sm);
-  font-weight: var(--fw-semi);
-  font-family: inherit;
-  cursor: pointer;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.session-summary__routine-btn:disabled {
-  opacity: 0.5;
-}
-
-/* Messages éphémères pendant une séance agrandie : sous l'en-tête, pour ne
-   pas recouvrir le chrono ni le bouton TERMINER. */
-body:has(.session-overlay.visible) .toast-container {
-  top: calc(56px + var(--safe-top) + var(--space-2));
+@media (prefers-reduced-motion: reduce) {
+  .session-pr-banner,
+  .session-summary__trophy,
+  .session-rest-bar__dock { animation: none; }
 }

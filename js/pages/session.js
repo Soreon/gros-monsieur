@@ -2,6 +2,7 @@ import { t, tn, getLocale } from '../i18n.js';
 import {
   uid,
   formatDuration,
+  formatDate,
   formatNumber,
   escapeHtml,
   colorForId,
@@ -69,6 +70,10 @@ const TIMER_MAX_SECONDS   = 3600;
 // Repos automatique : pas des boutons − / + de la barre de repos, quand le
 // profil n'en fixe pas (settings.restTimer.stepSeconds).
 const REST_STEP_DEFAULT   = 15;
+/** Circonférence de l'anneau du panneau de repos (cercle de rayon 27). */
+const REST_RING_C         = 169.6;
+/** Durée d'affichage du bandeau « Nouveau PR ! » (ms). */
+const PR_BANNER_MS        = 3800;
 // Types de série qui ont leur propre durée de repos sur l'exercice
 // (`exercise.rest.{work,warmup,drop}`) ; l'échec se repose comme une série de travail.
 const REST_KINDS          = ['work', 'warmup', 'drop'];
@@ -664,12 +669,39 @@ export default class SessionOverlay {
     if (!this._session) return;
     this._overlay.querySelectorAll('.session-set-row:not(.session-set-row--timer)').forEach((row) => {
       const set = this._session.exercises[Number(row.dataset.exIdx)]?.sets[Number(row.dataset.si)];
-      const end = row.querySelector('.session-set-row__end');
-      if (!set || !end) return;
-      const badge = end.querySelector('.session-set-row__pr');
-      if (set.isPR && !badge) end.insertAdjacentHTML('afterbegin', this._prBadgeHtml());
+      const cell = row.querySelector('.session-set-row__type-cell');
+      if (!set || !cell) return;
+      const badge = cell.querySelector('.session-set-row__pr');
+      if (set.isPR && !badge) cell.insertAdjacentHTML('beforeend', this._prBadgeHtml());
       else if (!set.isPR && badge) badge.remove();
     });
+  }
+
+  /**
+   * Bandeau doré « Nouveau PR ! » sous l'en-tête de la séance (l'or est
+   * réservé aux records). Il remplace le précédent et s'efface seul.
+   */
+  _celebrateRecord(ex, set) {
+    const old = document.getElementById('session-pr-banner');
+    old?.remove();
+    clearTimeout(this._prBannerTimeout);
+    const banner = document.createElement('div');
+    banner.id = 'session-pr-banner';
+    banner.className = 'session-pr-banner';
+    banner.setAttribute('role', 'status');
+    banner.innerHTML = `
+      <i class="fa-solid fa-trophy session-pr-banner__icon" aria-hidden="true"></i>
+      <span class="session-pr-banner__text">
+        <span class="session-pr-banner__title">${escapeHtml(t('session.pr_banner_title'))}</span>
+        <span class="session-pr-banner__detail">${escapeHtml(t('session.pr_banner_detail', {
+          name: this._exerciseLabel(ex),
+          set: formatSet(set, this._categoryOf(ex)),
+        }))}</span>
+      </span>`;
+    // Un appui le ferme ; sinon il part seul après quelques secondes
+    banner.addEventListener('click', () => banner.remove());
+    this._overlay.appendChild(banner);
+    this._prBannerTimeout = setTimeout(() => banner.remove(), PR_BANNER_MS);
   }
 
   _prBadgeHtml() {
@@ -1102,21 +1134,34 @@ export default class SessionOverlay {
     return null;
   }
 
-  /** En-tête collant : réduire, minuteur, chrono de la séance, terminer. */
+  /** En-tête collant : réduire, chrono de la séance, minuteur, terminer. */
   _buildHeader() {
     return `
         <div class="session__header">
           <button type="button" class="session__btn-minimize" data-action="minimize" aria-label="${escapeHtml(t('session.minimize_aria'))}">
             <i class="fa-solid fa-chevron-down" aria-hidden="true"></i>
           </button>
+          <div class="session__clock">
+            <span class="session__clock-label" aria-hidden="true">${escapeHtml(t('session.elapsed_label'))}</span>
+            <span class="session__timer" id="session-timer">${this._formatElapsed(this._elapsed)}</span>
+          </div>
           <button type="button" class="session__btn-timer${this._globalInterval ? ' session__btn-timer--running' : ''}" data-action="open-timer-modal" aria-label="${escapeHtml(t('timer.open_aria'))}">
-            <i class="fa-regular fa-stopwatch fa-lg" aria-hidden="true"></i>${this._globalInterval ? ` ${this._formatRestTime(this._globalRemaining)}` : ''}
+            <i class="fa-regular fa-stopwatch" aria-hidden="true"></i>${this._globalInterval ? ` ${this._formatRestTime(this._globalRemaining)}` : ''}
           </button>
-          <span class="session__timer" id="session-timer">${this._formatElapsed(this._elapsed)}</span>
           <button type="button" class="session__btn-finish" data-action="finish">
             ${t('session.finish')}
           </button>
         </div>`;
+  }
+
+  /** « Barre à disques · Pectoraux » : catégorie et groupe musculaire d'un exercice. */
+  _exerciseMeta(exercise) {
+    if (!exercise) return '';
+    const label = (key) => { const s = t(key); return s === key ? '' : s; };
+    return [
+      exercise.category ? label(`cat.${exercise.category}`) : '',
+      exercise.muscleGroup ? label(`muscle.${exercise.muscleGroup}`) : '',
+    ].filter(Boolean).join(' · ');
   }
 
   // ---------------------------------------------------------------------------
@@ -1137,8 +1182,7 @@ export default class SessionOverlay {
     // dans les données (et dans l'historique) sans que l'on puisse y toucher.
     const exercise = this._getExercise(ex.exerciseId);
     const name    = this._exerciseLabel(ex);
-    const color   = colorForId(ex.exerciseId);
-    const initial = name.trim().charAt(0).toUpperCase();
+    const meta    = this._exerciseMeta(exercise);
 
     const setsHtml = this._buildSetsTable(ex, exIdx);
 
@@ -1165,11 +1209,10 @@ export default class SessionOverlay {
     return `
       <div class="session-exercise${exercise ? '' : ' session-exercise--missing'}" id="session-ex-${exIdx}">
         <div class="session-exercise__header">
-          <div class="session-exercise__icon" style="background:${color}22;color:${color};">
-            ${escapeHtml(initial)}
+          <div class="session-exercise__titles">
+            <span class="session-exercise__name">${escapeHtml(name)}</span>
+            ${meta || tag ? `<span class="session-exercise__meta">${escapeHtml(meta)}${tag}</span>` : ''}
           </div>
-          <span class="session-exercise__name">${escapeHtml(name)}</span>
-          ${tag}
           <button type="button" class="session-exercise__menu" data-action="open-ex-menu" data-ex-idx="${exIdx}"
                   aria-label="${escapeHtml(t('session.exercise_menu_aria', { name }))}">
             <i class="fa-solid fa-ellipsis-vertical" aria-hidden="true"></i>
@@ -1199,13 +1242,14 @@ export default class SessionOverlay {
 
   _buildSetsTable(ex, exIdx) {
     // Colonnes de saisie selon la catégorie de l'exercice (set-fields.js)
+    // La grille (css : .session-cols-1 / -2) dépend du nombre de champs.
     const columns = setColumns(this._categoryOf(ex));
     const headerRow = `
-      <div class="session-sets__header">
+      <div class="session-sets__header session-cols-${columns.length}">
         <span class="session-sets__col-set">${t('session.col_set')}</span>
         <span class="session-sets__col-prev">${t('session.col_prev')}</span>
         ${columns.map(col => `<span class="session-sets__col-field">${escapeHtml(col.label)}</span>`).join('')}
-        <span class="session-sets__col-check"></span>
+        <span class="session-sets__col-check"><i class="fa-solid fa-check" aria-hidden="true"></i></span>
       </div>`;
 
     const rows = ex.sets.map((set, si) => this._buildSetRow(set, si, exIdx, ex)).join('');
@@ -1256,7 +1300,6 @@ export default class SessionOverlay {
     const locked    = !!(this._settings.lockCompletedSets && set.completed);
     const lockAttr  = locked ? ' disabled' : '';
     const doneClass = set.completed ? ' session-set-row--done' : '';
-    const checkIcon = set.completed ? 'fa-solid fa-circle-check' : 'fa-regular fa-circle-check';
     const checkClass = set.completed ? ' session-set-row__check--checked' : '';
     const prBadge   = set.isPR ? this._prBadgeHtml() : '';
 
@@ -1272,7 +1315,8 @@ export default class SessionOverlay {
     // Champs de saisie : un par colonne de la catégorie. Un champ vide montre
     // en gris la valeur fantôme (voir _ghostFor).
     const ghost = this._ghostFor(ex, si);
-    const inputsHtml = setColumns(category).map((col) => {
+    const fieldCols = setColumns(category);
+    const inputsHtml = fieldCols.map((col) => {
       const ghostText = ghost[col.field] > 0 ? this._ghostText(col.field, ghost[col.field]) : '';
       const common = `class="session-set-row__input"
             value="${escapeHtml(this._fieldText(col.field, set[col.field]))}"
@@ -1297,20 +1341,20 @@ export default class SessionOverlay {
         <button type="button" class="set-row-delete" tabindex="-1" data-action="delete-set" data-ex-idx="${exIdx}" data-si="${si}" aria-label="${escapeHtml(t('session.delete_set'))}">
           <i class="fa-solid fa-trash" aria-hidden="true"></i>
         </button>
-        <div class="session-set-row${doneClass}" data-ex-idx="${exIdx}" data-si="${si}">
-          <button type="button" class="session-set-row__type ${typeClass}" data-action="show-type-picker" data-ex-idx="${exIdx}" data-si="${si}"
-                  aria-haspopup="menu" aria-label="${escapeHtml(t('session.set_menu_aria', { n: number }))}">
-            ${escapeHtml(typeLabel)}
-          </button>
+        <div class="session-set-row session-cols-${fieldCols.length}${doneClass}" data-ex-idx="${exIdx}" data-si="${si}">
+          <span class="session-set-row__type-cell">
+            <button type="button" class="session-set-row__type ${typeClass}" data-action="show-type-picker" data-ex-idx="${exIdx}" data-si="${si}"
+                    aria-haspopup="menu" aria-label="${escapeHtml(t('session.set_menu_aria', { n: number }))}">
+              ${escapeHtml(typeLabel)}
+            </button>
+            ${prBadge}
+          </span>
           ${prevHtml}
           ${inputsHtml}
-          <span class="session-set-row__end">
-            ${prBadge}
-            <button type="button" class="session-set-row__check${checkClass}" data-action="toggle-set" data-ex-idx="${exIdx}" data-si="${si}"
-                    aria-pressed="${set.completed ? 'true' : 'false'}" aria-label="${escapeHtml(t('session.check_aria', { n: number }))}">
-              <i class="${checkIcon}" aria-hidden="true"></i>
-            </button>
-          </span>
+          <button type="button" class="session-set-row__check${checkClass}" data-action="toggle-set" data-ex-idx="${exIdx}" data-si="${si}"
+                  aria-pressed="${set.completed ? 'true' : 'false'}" aria-label="${escapeHtml(t('session.check_aria', { n: number }))}">
+            <i class="fa-solid fa-check" aria-hidden="true"></i>
+          </button>
         </div>
       </div>`;
   }
@@ -1708,7 +1752,7 @@ export default class SessionOverlay {
     // aussi retirer la marque à une série plus bas dans la liste).
     const gained = this._refreshRecords();
     if (set.completed && gained.has(set)) {
-      showToast(`${t('session.new_pr')} — ${this._exerciseLabel(ex)}`, 'success');
+      this._celebrateRecord(ex, set);
     }
 
     if (set.completed) {
@@ -1893,13 +1937,21 @@ export default class SessionOverlay {
     const plateClass = (w) => `plate--${String(w).replace('.', '-')}`;
     const unitKg = escapeHtml(t('set.unit_kg'));
 
+    // Palette : une tuile par disque (pastille de couleur, poids, nombre par côté)
     const paletteHtml = PLATE_SET.map(w => `
-      <button type="button" class="plate-calc__plate ${plateClass(w)}" data-action="plate-add" data-w="${w}"
-              aria-label="${escapeHtml(t('plates.add_aria', { w: formatNumber(w) }))}">${formatNumber(w)}</button>`).join('');
+      <button type="button" class="plate-calc__plate" data-action="plate-add" data-w="${w}"
+              aria-label="${escapeHtml(t('plates.add_aria', { w: formatNumber(w) }))}">
+        <span class="plate-calc__dot ${plateClass(w)}" aria-hidden="true"></span>
+        <span class="plate-calc__plate-w">${formatNumber(w)}</span>
+        <span class="plate-calc__count" data-count-for="${w}" aria-hidden="true"></span>
+      </button>`).join('');
 
     const barsHtml = BAR_OPTIONS.map(w => `
       <button type="button" class="plate-calc__bar${w === barWeight ? ' plate-calc__bar--active' : ''}"
               data-action="plate-bar" data-bar="${w}" aria-pressed="${w === barWeight}">${formatNumber(w)} ${unitKg}</button>`).join('');
+
+    /** Charge d'un côté (kg) : somme des disques posés. */
+    const sideKg = () => PLATE_SET.reduce((sum, w) => sum + counts[w] * Math.round(w * 4), 0) / 4;
 
     // Vue latérale de la barre : manche + épaulement + disques (un rectangle
     // vertical par disque, du plus lourd au plus léger, comme en vrai).
@@ -1915,14 +1967,28 @@ export default class SessionOverlay {
           <span class="barbell__bar-end">${formatNumber(barWeight)} ${unitKg}</span>
           <span class="barbell__collar"></span>
           <div class="barbell__plates">${platesHtml}</div>
+          <span class="barbell__sleeve" aria-hidden="true"></span>
         </div>`;
     };
 
     const update = () => {
       const stackEl = document.getElementById('plate-calc-stack');
       const totalEl = document.getElementById('plate-calc-total');
+      const sideEl  = document.getElementById('plate-calc-side');
+      const seqEl   = document.getElementById('plate-calc-seq');
       if (stackEl) stackEl.innerHTML = barbellHtml();
-      if (totalEl) totalEl.textContent = `${formatNumber(totalKg())} ${unitKg}`;
+      // « 102,5 kg » : le chiffre en grand, l'unité en petit
+      if (totalEl) totalEl.innerHTML = `${formatNumber(totalKg())} <span class="plate-calc__unit">${unitKg}</span>`;
+      if (sideEl) sideEl.textContent = t('plates.summary', { side: formatNumber(sideKg()), bar: formatNumber(barWeight) });
+      if (seqEl) {
+        const seq = [];
+        PLATE_SET.forEach(w => { for (let i = 0; i < counts[w]; i++) seq.push(formatNumber(w)); });
+        seqEl.textContent = seq.length ? seq.join(' + ') : t('plates.empty');
+      }
+      document.querySelectorAll('.plate-calc [data-count-for]').forEach((n) => {
+        const c = counts[parseFloat(n.dataset.countFor)] || 0;
+        n.textContent = c > 0 ? `×${c}` : '';
+      });
     };
 
     const { el } = openModal(`
@@ -1936,18 +2002,23 @@ export default class SessionOverlay {
         </div>
         <div class="plate-calc__body">
           <div class="plate-calc__total-row">
-            <span class="plate-calc__label">${t('plates.total')}</span>
+            <span class="sr-only">${t('plates.total')}</span>
             <span class="plate-calc__total" id="plate-calc-total"></span>
+            <span class="plate-calc__side" id="plate-calc-side"></span>
           </div>
-          <span class="plate-calc__label">${t('plates.bar')}</span>
-          <div class="plate-calc__bars">${barsHtml}</div>
-          <span class="plate-calc__label">${t('plates.palette')}</span>
-          <div class="plate-calc__palette">${paletteHtml}</div>
+          <span class="sr-only">${t('plates.bar')}</span>
+          <div class="plate-calc__bars" role="group" aria-label="${escapeHtml(t('plates.bar'))}">${barsHtml}</div>
           <div class="plate-calc__stack-head">
             <span class="plate-calc__label">${t('plates.per_side')}</span>
-            <button type="button" class="plate-calc__reset" data-action="plate-reset">${t('plates.reset')}</button>
           </div>
           <div id="plate-calc-stack"></div>
+          <p class="plate-calc__seq" id="plate-calc-seq"></p>
+          <span class="plate-calc__label">${t('plates.palette')}</span>
+          <div class="plate-calc__palette">
+            ${paletteHtml}
+            <button type="button" class="plate-calc__reset" data-action="plate-reset" aria-label="${escapeHtml(t('plates.reset'))}"
+                    title="${escapeHtml(t('plates.reset'))}"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i></button>
+          </div>
         </div>
       </div>`, {
       // Backdrop → fermeture (dismissible par défaut)
@@ -2500,45 +2571,56 @@ export default class SessionOverlay {
     const exerciseRows = session.exercises
       .filter(ex => hasCompletedSet(ex.sets))
       .map(ex => {
-        const color   = colorForId(ex.exerciseId);
-        const initial = ex.exerciseName.trim().charAt(0).toUpperCase();
-        // Meilleure série dans la forme de la catégorie (durée, distance…)
+        // Meilleure série dans la forme de la catégorie (durée, distance…).
+        // Le libellé « Meilleure série : » reste dans le texte (lecteurs
+        // d'écran) mais n'est pas affiché : la liste porte déjà son titre.
         const bestText = ex.bestSet ? formatSet(ex.bestSet, ex.category) : '';
-        const best     = bestText
-          ? `${t('session.best_set')} : ${bestText}`
-          : tn('session.sets_done', ex.sets.filter(s => s.completed && s.type !== 'timer').length);
+        const best = bestText
+          ? `<span class="session-summary__ex-best-label">${escapeHtml(t('session.best_set'))} : </span>${escapeHtml(bestText)}`
+          : escapeHtml(tn('session.sets_done', ex.sets.filter(s => s.completed && s.type !== 'timer').length));
+        const pr = ex.sets.some(s => s.isPR)
+          ? `<span class="badge badge--pr">${escapeHtml(t('session.pr_badge'))}</span>`
+          : '';
         return `
           <div class="session-summary__ex-item">
-            <div class="session-summary__ex-icon" style="background:${color}22;color:${color};">${escapeHtml(initial)}</div>
-            <div>
-              <div class="session-summary__ex-name">${escapeHtml(ex.exerciseName)}</div>
-              <div class="session-summary__ex-best">${escapeHtml(best)}</div>
-            </div>
+            <span class="session-summary__ex-name">${escapeHtml(ex.exerciseName)}</span>
+            <span class="session-summary__ex-best">${best}</span>
+            ${pr}
           </div>`;
       }).join('');
 
+    // « Séance du soir · mar. 1 déc. · 18:04 »
+    const start = session.startTime ?? session.createdAt;
+    const when = start
+      ? `${formatDate(start, { weekday: 'short', day: 'numeric', month: 'short', year: undefined })} · ${
+          new Intl.DateTimeFormat(getLocale(), { hour: '2-digit', minute: '2-digit' }).format(new Date(start))}`
+      : '';
+    const prs = session.prCount > 0;
+
     openModal(`
-      <div class="modal session-summary">
-        <div class="modal__handle"></div>
+      <div class="modal session-summary" role="dialog" aria-modal="true" aria-labelledby="session-summary-title">
         <div class="session-summary__header">
-          <h2 class="session-summary__title">${t('session.summary_title')}</h2>
+          <span class="session-summary__trophy" aria-hidden="true"><i class="fa-solid fa-trophy"></i></span>
+          <h2 class="session-summary__title" id="session-summary-title">${t('session.summary_title')}</h2>
+          <p class="session-summary__when">${escapeHtml([session.name, when].filter(Boolean).join(' · '))}</p>
         </div>
         <div class="session-summary__stats">
-          <div>
+          <div class="session-summary__stat">
             <span class="session-summary__stat-label">${t('session.summary_duration')}</span>
             <span class="session-summary__stat-value">${durationStr}</span>
           </div>
-          <div>
+          <div class="session-summary__stat">
             <span class="session-summary__stat-label">${t('session.summary_volume')}</span>
             <span class="session-summary__stat-value">${volumeStr}</span>
           </div>
-          <div>
+          <div class="session-summary__stat${prs ? ' session-summary__stat--gold' : ''}">
             <span class="session-summary__stat-label">${t('session.summary_prs')}</span>
-            <span class="session-summary__stat-value">${session.prCount > 0 ? formatNumber(session.prCount) + ' 🏆' : '0'}</span>
+            <span class="session-summary__stat-value">${formatNumber(session.prCount || 0)}</span>
           </div>
         </div>
         <div class="session-summary__exercises">
-          ${exerciseRows || `<p class="session-summary__empty">${t('session.no_sets')}</p>`}
+          ${exerciseRows ? `<span class="session-summary__list-title">${escapeHtml(t('session.best_sets'))}</span>${exerciseRows}`
+                         : `<p class="session-summary__empty">${t('session.no_sets')}</p>`}
         </div>
         ${proposalHtml}
         <div class="session-summary__footer">
@@ -3742,26 +3824,51 @@ export default class SessionOverlay {
       return;
     }
 
-    const fillPct = this._restTotal > 0
-      ? ((this._restRemaining / this._restTotal) * 100).toFixed(1)
-      : '100';
+    const ratio = this._restTotal > 0 ? this._restRemaining / this._restTotal : 1;
+    const pct   = (ratio * 100).toFixed(1);
+    const next  = this._restNextName(exIdx);
+    const label = next
+      ? `${t('timer.rest_label')} · ${t('timer.rest_next', { name: next })}`
+      : t('timer.rest_label');
 
     const step = this._restStep();
     const el = document.createElement('div');
     el.id        = 'session-rest-timer';
     el.className = `session-rest-bar${this._restPaused ? ' session-rest-bar--paused' : ''}`;
-    // − / pause / décompte / + / ignorer, comme la barre de repos de Strong
+    // Deux parties : une ligne fine dans le tableau des séries (là où le repos
+    // a été lancé), et un panneau ancré en bas de l'écran (position: fixed)
+    // avec l'anneau, le décompte et − / pause / + / ignorer, comme Strong.
     el.innerHTML = `
-      <div class="session-rest-bar__fill" id="session-rest-fill" style="width:${fillPct}%"></div>
-      <div class="session-rest-bar__content">
-        <button type="button" class="session-rest-bar__btn" data-action="rest-adjust" data-delta="${-step}"
-                aria-label="${escapeHtml(t('timer.rest_minus_aria', { n: step }))}">${escapeHtml(t('timer.rest_minus', { n: step }))}</button>
-        <button type="button" class="session-rest-bar__btn" data-action="rest-pause" aria-pressed="${this._restPaused}">
-          ${escapeHtml(t(this._restPaused ? 'timer.resume' : 'timer.pause'))}</button>
-        <span class="session-rest-bar__time" id="session-rest-time" role="timer">${this._formatRestTime(this._restRemaining)}</span>
-        <button type="button" class="session-rest-bar__btn" data-action="rest-adjust" data-delta="${step}"
-                aria-label="${escapeHtml(t('timer.rest_plus_aria', { n: step }))}">${escapeHtml(t('timer.rest_plus', { n: step }))}</button>
-        <button type="button" class="session-rest-bar__btn" data-action="rest-skip">${escapeHtml(t('timer.skip'))}</button>
+      <div class="session-rest-bar__inline" aria-hidden="true">
+        <i class="fa-regular fa-stopwatch"></i>
+        <span class="session-rest-bar__track"><span class="session-rest-bar__fill" data-rest-fill style="width:${pct}%"></span></span>
+        <span class="session-rest-bar__inline-time" data-rest-time>${this._formatRestTime(this._restRemaining)}</span>
+      </div>
+      <div class="session-rest-bar__dock" role="region" aria-label="${escapeHtml(t('timer.rest_region'))}">
+        <span class="session-rest-bar__progress"><span class="session-rest-bar__fill" data-rest-fill style="width:${pct}%"></span></span>
+        <div class="session-rest-bar__main">
+          <span class="session-rest-bar__ring" aria-hidden="true">
+            <svg viewBox="0 0 64 64" width="64" height="64">
+              <circle class="session-rest-bar__ring-track" cx="32" cy="32" r="27"></circle>
+              <circle class="session-rest-bar__ring-fill" data-rest-ring cx="32" cy="32" r="27" transform="rotate(-90 32 32)"
+                      stroke-dasharray="${REST_RING_C}" stroke-dashoffset="${(REST_RING_C * (1 - ratio)).toFixed(1)}"></circle>
+            </svg>
+            <i class="fa-regular fa-stopwatch"></i>
+          </span>
+          <span class="session-rest-bar__text">
+            <span class="session-rest-bar__label">${escapeHtml(label)}</span>
+            <span class="session-rest-bar__time" id="session-rest-time" role="timer">${this._formatRestTime(this._restRemaining)}</span>
+          </span>
+        </div>
+        <div class="session-rest-bar__content">
+          <button type="button" class="session-rest-bar__btn" data-action="rest-adjust" data-delta="${-step}"
+                  aria-label="${escapeHtml(t('timer.rest_minus_aria', { n: step }))}">${escapeHtml(t('timer.rest_minus', { n: step }))}</button>
+          <button type="button" class="session-rest-bar__btn" data-action="rest-pause" aria-pressed="${this._restPaused}">
+            ${escapeHtml(t(this._restPaused ? 'timer.resume' : 'timer.pause'))}</button>
+          <button type="button" class="session-rest-bar__btn" data-action="rest-adjust" data-delta="${step}"
+                  aria-label="${escapeHtml(t('timer.rest_plus_aria', { n: step }))}">${escapeHtml(t('timer.rest_plus', { n: step }))}</button>
+          <button type="button" class="session-rest-bar__btn session-rest-bar__btn--skip" data-action="rest-skip">${escapeHtml(t('timer.skip'))}</button>
+        </div>
       </div>`;
 
     // La barre prend la place de la ligne de minuteur qui l'a lancée ; pour un
@@ -3784,15 +3891,29 @@ export default class SessionOverlay {
   }
 
   _updateRestTimerDisplay() {
+    const el = document.getElementById('session-rest-timer');
+    if (!el) return;
+    const text  = this._formatRestTime(this._restRemaining);
+    const ratio = this._restTotal > 0 ? this._restRemaining / this._restTotal : 0;
     const timeEl = document.getElementById('session-rest-time');
-    const fillEl = document.getElementById('session-rest-fill');
-    if (timeEl) timeEl.textContent = this._formatRestTime(this._restRemaining);
-    if (fillEl) {
-      const pct = this._restTotal > 0
-        ? ((this._restRemaining / this._restTotal) * 100).toFixed(1)
-        : '0';
-      fillEl.style.width = `${pct}%`;
+    if (timeEl) timeEl.textContent = text;
+    el.querySelectorAll('[data-rest-time]').forEach((n) => { n.textContent = text; });
+    el.querySelectorAll('[data-rest-fill]').forEach((n) => { n.style.width = `${(ratio * 100).toFixed(1)}%`; });
+    el.querySelector('[data-rest-ring]')?.setAttribute('stroke-dashoffset', (REST_RING_C * (1 - ratio)).toFixed(1));
+  }
+
+  /**
+   * Nom de l'exercice qui attend après le repos : celui de la prochaine série
+   * non cochée (dans l'exercice du repos, puis les suivants). '' sinon.
+   */
+  _restNextName(exIdx) {
+    const exercises = this._session?.exercises ?? [];
+    for (let i = Math.max(0, exIdx); i < exercises.length; i++) {
+      const ex = exercises[i];
+      const from = (i === exIdx && this._restAnchor) ? ex.sets.indexOf(this._restAnchor) + 1 : 0;
+      if (ex.sets.slice(from).some((s) => s.type !== 'timer' && !s.completed)) return this._exerciseLabel(ex);
     }
+    return '';
   }
 
   _formatRestTime(seconds) {

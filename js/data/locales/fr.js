@@ -336,6 +336,10 @@ export default {
   'session.already_running':   'Une séance est déjà en cours : terminez-la ou annulez-la avant d\'en démarrer une autre.',
   'session.minimize_aria':     'Réduire la séance',
   'session.elapsed':           '{t} écoulé',
+  'session.elapsed_label':     'Écoulé',
+  'session.pr_banner_title':   'Nouveau PR !',
+  'session.pr_banner_detail':  '{name} · {set}',
+  'session.best_sets':         'Meilleures séries',
   'session.exercise_menu_aria': 'Options de l\'exercice {name}',
   'session.set_menu_aria':     'Série {n} : type et actions',
   'session.copy_prev_aria':    'Série {n} : recopier les valeurs de la dernière fois ({v})',
@@ -438,6 +442,8 @@ export default {
   'plates.reset':              'Réinitialiser',
   'plates.add_aria':           'Ajouter un disque de {w} kg',
   'plates.remove_aria':        'Retirer un disque de {w} kg',
+  'plates.summary':            '{side} kg par côté · barre {bar} kg',
+  'plates.empty':              'Barre seule',
 
   /* ── Minuteur (écran de séance) ── */
   'timer.title':               'Minuteur',
@@ -470,6 +476,9 @@ export default {
   'timer.rest_plus':           '+ {n} s',
   'timer.rest_minus_aria':     'Retirer {n} secondes de repos',
   'timer.rest_plus_aria':      'Ajouter {n} secondes de repos',
+  'timer.rest_label':          'Repos',
+  'timer.rest_next':           'ensuite {name}',
+  'timer.rest_region':         'Minuteur de repos',
 
   /* ── Page Exercices ── */
   'exercises.title':           'Exercices',

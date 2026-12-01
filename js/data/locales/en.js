@@ -336,6 +336,10 @@ export default {
   'session.already_running':   'A workout is already in progress: finish or cancel it before starting another one.',
   'session.minimize_aria':     'Minimise workout',
   'session.elapsed':           '{t} elapsed',
+  'session.elapsed_label':     'Elapsed',
+  'session.pr_banner_title':   'New PR!',
+  'session.pr_banner_detail':  '{name} · {set}',
+  'session.best_sets':         'Best sets',
   'session.exercise_menu_aria': 'Options for {name}',
   'session.set_menu_aria':     'Set {n}: type and actions',
   'session.check_aria':        'Complete set {n}',
@@ -438,6 +442,8 @@ export default {
   'plates.reset':              'Reset',
   'plates.add_aria':           'Add a {w} kg plate',
   'plates.remove_aria':        'Remove a {w} kg plate',
+  'plates.summary':            '{side} kg per side · {bar} kg bar',
+  'plates.empty':              'Empty bar',
 
   /* ── Timer (workout screen) ── */
   'timer.title':               'Timer',
@@ -470,6 +476,9 @@ export default {
   'timer.rest_plus':           '+ {n} s',
   'timer.rest_minus_aria':     'Remove {n} seconds of rest',
   'timer.rest_plus_aria':      'Add {n} seconds of rest',
+  'timer.rest_label':          'Rest',
+  'timer.rest_next':           'next {name}',
+  'timer.rest_region':         'Rest timer',
 
   /* ── Exercises page ── */
   'exercises.title':           'Exercises',
