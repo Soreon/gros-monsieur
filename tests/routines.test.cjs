@@ -586,20 +586,22 @@ module.exports = [
       await shot(h, 'routines-liste-clair');
       await setTheme(page, 'dark');
 
-      // Menu par le bouton : trois actions
+      // Menu par le bouton (« Monter » absent : Push est déjà en tête de son dossier)
       await menus.first().click();
       await page.waitForSelector('#modal-overlay .dialog--choices');
       assert.strictEqual(await page.locator('#modal-overlay .dialog__title').innerText(), 'Push');
       assert.deepStrictEqual(
         (await page.locator('#modal-overlay .dialog__choice-label').allInnerTexts()),
-        ['Modifier la routine', 'Dupliquer la routine', 'Supprimer la routine']);
+        ['Modifier la routine', 'Renommer la routine', 'Déplacer vers un dossier', 'Descendre dans le dossier',
+         'Dupliquer la routine', 'Partager la routine', 'Archiver la routine', 'Supprimer la routine']);
       await shot(h, 'routines-menu');
       assert.strictEqual(await page.locator('.routine-detail').count(), 0, 'le bouton ⋮ n\'ouvre pas le détail');
 
-      // Dupliquer : copie en tête, nom traduit, jamais utilisée
+      // Dupliquer : nom traduit, jamais utilisée ; rangée comme toute routine
+      // (après celles déjà utilisées, la plus récente d'abord)
       await page.locator('#modal-overlay .dialog__choice', { hasText: 'Dupliquer' }).click();
       await page.waitForFunction(() => document.querySelectorAll('.routine-card').length === 3);
-      assert.deepStrictEqual(await cardNames(page), ['Push (copie)', 'Push', 'Pull']);
+      assert.deepStrictEqual(await cardNames(page), ['Push', 'Push (copie)', 'Pull']);
       assert.deepStrictEqual(await toastTexts(page), ['Routine dupliquée']);
       await dismissToasts(page);
       const copy = (await h.dbCall('dbGetAllRoutines')).find((r) => r.name === 'Push (copie)');
@@ -619,7 +621,7 @@ module.exports = [
       await page.waitForSelector('#modal-overlay .dialog__title:text("Supprimer cette routine ?")');
       await page.click('#modal-overlay [data-dialog="confirm"]');
       await page.waitForFunction(() => document.querySelectorAll('.routine-card').length === 2);
-      assert.deepStrictEqual(await cardNames(page), ['Push (copie)', 'Push']);
+      assert.deepStrictEqual(await cardNames(page), ['Push', 'Push (copie)']);
       assert.strictEqual(await getRoutine(h, 'r-pull'), undefined);
       assert.strictEqual(await modalOpen(page), false);
       await dismissToasts(page);
