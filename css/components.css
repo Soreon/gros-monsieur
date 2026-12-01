@@ -868,3 +868,48 @@
   width: 100%;
   margin-top: var(--space-3);
 }
+
+/* ── Choix du RPE (openRpePicker) : 6 à 10 par demi-point, grosses cases ── */
+.rpe-picker__hint {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+
+.rpe-picker__grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.rpe-picker__value {
+  min-height: 48px;
+  border: none;
+  border-radius: var(--radius-md);
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: 20px;
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-condensed);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.rpe-picker__value:active { transform: scale(0.95); }
+.rpe-picker__value:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.rpe-picker__value--on {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.rpe-picker__clear {
+  width: 100%;
+  margin-top: var(--space-3);
+}
+
+/* Entrée « RPE » du menu de série : sigle sur trois lettres */
+.set-type-menu__abbr--rpe {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}

@@ -2276,3 +2276,8 @@
   .session-summary__trophy,
   .session-rest-bar__dock { animation: none; }
 }
+
+/* RPE noté (« @8 ») sous la lettre de la série : en gris, la couleur reste au type */
+.session-set-row__rpe {
+  color: var(--text-2);
+}

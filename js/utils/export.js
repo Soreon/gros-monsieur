@@ -50,6 +50,7 @@ import {
   dbTransaction,
 } from '../db.js';
 import { t, tn, getLocale } from '../i18n.js';
+import { normalizeRpe } from './set-fields.js';
 
 /** Version courante du format d'export. Incrémenter si la structure change. */
 const EXPORT_VERSION = 2;
@@ -304,7 +305,7 @@ function _csvDate(timestamp) {
  *   exercice sans série cochée, ou une séance sans exercice pratiqué,
  *   n'apparaît pas ;
  * - les millisecondes de l'heure de début ;
- * - le RPE et la distance (colonnes présentes, vides ou à 0) ;
+ * (le RPE et la distance, en mètres, sont écrits dans leurs colonnes) ;
  * - les séries à exécution contrôlée (positive, négative, isométrique,
  *   mixte) : Strong ne les connaît pas, elles sortent comme des séries
  *   normales numérotées, sans leurs durées (l'export JSON les garde).
@@ -335,9 +336,9 @@ export function buildStrongCsv(sessions, exercises = []) {
       if (!sets.some((s) => s && s.type !== 'timer' && s.completed)) continue;
 
       const name = names.get(ex.exerciseId) || ex.exerciseName || '?';
-      const row = (order, { weight = 0, reps = 0, seconds = 0, note = '' } = {}) => rows.push([
-        _csvText(name), order, _csvNumber(weight), _csvNumber(reps), '', '0',
-        _csvNumber(seconds), _csvText(note),
+      const row = (order, { weight = 0, reps = 0, rpe = null, meters = 0, seconds = 0, note = '' } = {}) => rows.push([
+        _csvText(name), order, _csvNumber(weight), _csvNumber(reps), rpe === null ? '' : _csvNumber(rpe),
+        _csvNumber(meters), _csvNumber(seconds), _csvText(note),
       ]);
 
       if (ex.note) row('"Note"', { note: ex.note });
@@ -354,7 +355,13 @@ export function buildStrongCsv(sessions, exercises = []) {
         // Durée d'une série : seulement s'il n'y a pas de répétitions (c'est
         // ainsi que l'import la relit).
         const seconds = !(set.reps > 0) && set.duration > 0 ? set.duration : 0;
-        row(order, { weight: set.weight, reps: Math.round(Number(set.reps) || 0), seconds });
+        row(order, {
+          weight: set.weight,
+          reps: Math.round(Number(set.reps) || 0),
+          rpe: normalizeRpe(set.rpe),
+          meters: set.distance > 0 ? Math.round(set.distance * 1000) : 0,   // km → mètres
+          seconds,
+        });
       }
     }
     if (rows.length === 0) continue;

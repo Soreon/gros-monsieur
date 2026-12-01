@@ -37,6 +37,7 @@ import {
   normalizeTempo,
   applySetType,
   formatTempoShort,
+  formatRpe,
 } from '../utils/set-fields.js';
 import {
   supersetGroups, normalizeSupersets, nextInSuperset, linkSuperset, unlinkSuperset, supersetSignature,
@@ -47,7 +48,7 @@ import { openModal, closeModal } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
 import { confirmDialog, choiceDialog } from '../components/dialog.js';
 import { openExercisePicker } from '../components/exercise-picker.js';
-import { openSetTypeMenu, openTempoEditor } from '../components/set-type-menu.js';
+import { openSetTypeMenu, openTempoEditor, openRpePicker } from '../components/set-type-menu.js';
 import { updateExerciseExtras, NOTE_MAX_LENGTH } from './exercice-form.js';
 
 // Clé localStorage du brouillon de séance active (persistance anti-crash/refresh)
@@ -1422,9 +1423,11 @@ export default class SessionOverlay {
     const typeClass = `type-${setTypeAbbr(set.type) ? set.type : 'normal'}`;
     // Série à durée (positive, négative…) : ses durées sous la lettre
     const tempoText = formatTempoShort(set);
-    const tempoHtml = tempoText
+    // RPE noté : « @8 » sous la lettre (avec les durées s'il y en a)
+    const rpeText = formatRpe(set);
+    const tempoHtml = (tempoText
       ? `<span class="session-set-row__tempo">${escapeHtml(tempoText)}</span>`
-      : '';
+      : '') + (rpeText ? `<span class="session-set-row__tempo session-set-row__rpe">${escapeHtml(rpeText)}</span>` : '');
     // Réglage lockCompletedSets : série cochée → inputs en lecture seule.
     // Le bouton de type reste actif : son menu porte « Supprimer la série ».
     const locked    = !!(this._settings.lockCompletedSets && set.completed);
@@ -1473,7 +1476,7 @@ export default class SessionOverlay {
         </button>
         <div class="session-set-row session-cols-${fieldCols.length}${doneClass}" data-ex-idx="${exIdx}" data-si="${si}">
           <span class="session-set-row__type-cell">
-            <button type="button" class="session-set-row__type ${typeClass}${tempoText ? ' session-set-row__type--tempo' : ''}" data-action="show-type-picker" data-ex-idx="${exIdx}" data-si="${si}"
+            <button type="button" class="session-set-row__type ${typeClass}${(tempoText || rpeText) ? ' session-set-row__type--tempo' : ''}" data-action="show-type-picker" data-ex-idx="${exIdx}" data-si="${si}"
                     aria-haspopup="menu" aria-label="${escapeHtml(t('session.set_menu_aria', { n: number }))}">
               <span class="session-set-row__type-letter">${escapeHtml(typeLabel)}</span>${tempoHtml}
             </button>
@@ -1847,6 +1850,25 @@ export default class SessionOverlay {
         if (isTempoType(type) && type !== wasType) editTempo();
       },
       onTempo: locked ? undefined : editTempo,
+      rpe: set.rpe,
+      // RPE (effort ressenti) : se note le plus souvent juste après la série,
+      // donc aussi sur une série cochée verrouillée
+      onRpe: () => {
+        const at = locate();
+        if (!at) return;
+        openRpePicker(this._typeButton(at.eIdx, at.sIdx) ?? btn, {
+          value: set.rpe,
+          onChange: (rpe) => {
+            const now = locate();
+            if (!now) return;
+            if (rpe === null) delete set.rpe;
+            else set.rpe = rpe;
+            this._saveDraft();
+            this._reRenderSetsSection(now.eIdx);
+            this._syncRecordBadges();
+          },
+        });
+      },
       onAddTimer: () => {
         const at = locate();
         if (!at || ex.sets[at.sIdx + 1]?.type === 'timer') return;

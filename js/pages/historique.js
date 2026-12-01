@@ -39,14 +39,14 @@ import { navigate, getCurrentRoute } from '../router.js';
 import { openPageLayer, afterBackSettled } from '../back.js';
 import { showToast } from '../components/toast.js';
 import { confirmDialog } from '../components/dialog.js';
-import { openSetTypeMenu, openTempoEditor } from '../components/set-type-menu.js';
+import { openSetTypeMenu, openTempoEditor, openRpePicker } from '../components/set-type-menu.js';
 import { openExercisePicker } from '../components/exercise-picker.js';
 import { recomputeDerived } from '../utils/stats.js';
 import {
   formatSet, formatTempo, formatTempoShort, setTypeAbbr as typeAbbr,
   isTempoType, normalizeTempo, applySetType,
   SET_FIELDS, setColumns, typingClock, durationFromDigits,
-  formatClock as formatSetClock,
+  formatClock as formatSetClock, formatRpe, normalizeRpe,
 } from '../utils/set-fields.js';
 import { supersetGroups, normalizeSupersets } from '../utils/supersets.js';
 import {
@@ -229,6 +229,7 @@ function makeDraft(session) {
             reps:      set.reps > 0 ? String(set.reps) : '',
             duration:  set.duration > 0 ? formatSetClock(set.duration) : '',
             distance:  set.distance > 0 ? String(set.distance) : '',
+            rpe:       normalizeRpe(set.rpe) ?? undefined,
             completed: Boolean(set.completed),
           }),
     })),
@@ -1228,7 +1229,8 @@ export default class HistoriquePage {
    * exécution contrôlée y joint ses durées (« 22,5 kg × 8 · 5 s »).
    */
   _setValueText(set, category) {
-    const value = formatSet(set, category) || '—';
+    const rpe   = formatRpe(set);
+    const value = (formatSet(set, category) || '—') + (rpe ? ` ${rpe}` : '');
     const tempo = formatTempo(set);
     return tempo ? `${value} · ${tempo}` : value;
   }
@@ -1741,6 +1743,7 @@ export default class HistoriquePage {
       number++;
       const done   = set.completed;
       const tempoText = formatTempoShort(set);
+      const rpeText   = formatRpe(set);
       const fields = cols.map(col => inputHtml(col, set, si)).join('');
 
       return `
@@ -1748,7 +1751,7 @@ export default class HistoriquePage {
           <button type="button" class="hist-edit-set__type hist-edit-set__type--${escapeHtml(set.type)}"
                   data-edit="set-type" data-ex="${exIdx}" data-si="${si}" data-number="${number}"
                   aria-haspopup="menu" aria-label="${escapeHtml(t('history.edit_set_type', { n: number }))}">
-            <span class="hist-edit-set__type-letter">${escapeHtml(setTypeAbbr(set.type, String(number)))}</span>${tempoText ? `<span class="hist-edit-set__tempo">${escapeHtml(tempoText)}</span>` : ''}
+            <span class="hist-edit-set__type-letter">${escapeHtml(setTypeAbbr(set.type, String(number)))}</span>${tempoText ? `<span class="hist-edit-set__tempo">${escapeHtml(tempoText)}</span>` : ''}${rpeText ? `<span class="hist-edit-set__tempo hist-edit-set__rpe">${escapeHtml(rpeText)}</span>` : ''}
           </button>
           ${fields}
           <button type="button" class="hist-edit-set__check${done ? ' hist-edit-set__check--on' : ''}"
@@ -1886,6 +1889,22 @@ export default class HistoriquePage {
                 if (isTempoType(type) && type !== wasType) editTempo();
               },
               onTempo: editTempo,
+              rpe: sets[si].rpe,
+              onRpe: () => {
+                const set = this._draft?.exercises[exIdx]?.sets[si];
+                const anchor = this.container.querySelector(
+                  `.hist-edit-set__type[data-ex="${exIdx}"][data-si="${si}"]`);
+                if (!set || set.hidden || !anchor) return;
+                openRpePicker(anchor, {
+                  value: set.rpe,
+                  onChange: (rpe) => {
+                    if (this._draft?.exercises[exIdx]?.sets[si] !== set) return;
+                    if (rpe === null) delete set.rpe;
+                    else set.rpe = rpe;
+                    this._reRenderEditSets(exIdx);
+                  },
+                });
+              },
             });
           }
           break;
@@ -2059,6 +2078,7 @@ export default class HistoriquePage {
         // Durée et distance : absentes plutôt qu'à 0, comme à l'écran de séance
         if (duration > 0) saved.duration = duration; else delete saved.duration;
         if (distance > 0) saved.distance = distance; else delete saved.distance;
+        if (dset.rpe) saved.rpe = dset.rpe; else delete saved.rpe;
         // Durées : celles du brouillon pour un type à durée, aucune sinon
         if (isTempoType(dset.type)) saved.tempo = normalizeTempo(dset.type, dset.tempo);
         else delete saved.tempo;

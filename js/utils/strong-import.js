@@ -20,6 +20,7 @@
 import { t } from '../i18n.js';
 import { uid, normalize } from './helpers.js';
 import { computeDerived } from './stats.js';
+import { normalizeRpe } from './set-fields.js';
 import { dbTransaction } from '../db.js';
 
 /** En-tête exact de l'ancien export CSV Strong (13 colonnes, séparateur ';').
@@ -356,6 +357,7 @@ function _readStrongRecords(text) {
         order:       row[COL.order].trim(),
         weight:      row[COL.weight],
         reps:        row[COL.reps],
+        rpe:         row[COL.rpe],
         seconds:     row[COL.seconds],
         distance:    row[COL.distance],
         note:        row[COL.notes].trim(),
@@ -379,6 +381,7 @@ function _readStrongRecords(text) {
           order:       row[C.order].trim(),
           weight:      row[C.weight],
           reps:        row[C.reps],
+          rpe:         row[C.rpe],
           seconds:     row[C.seconds],
           distance:    row[C.distance],
           note:        row[C.notes].trim(),
@@ -497,6 +500,9 @@ export function parseStrongCsv(text) {
     // Distance en mètres → kilomètres (champ 'distance' des exercices cardio)
     const meters = parseFloat(rec.distance) || 0;
     if (meters > 0) set.distance = Math.round(meters) / 1000;
+    // RPE noté dans Strong (colonne vide le plus souvent)
+    const rpe = normalizeRpe(rec.rpe);
+    if (rpe !== null) set.rpe = rpe;
 
     exercise.sets.push(set);
 

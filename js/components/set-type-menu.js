@@ -15,6 +15,8 @@
 //     onType: (type) => { … },         // 'normal' | 'warmup' | 'drop' | 'failure'
 //                                      // | 'positive' | 'negative' | 'isometric' | 'tempo'
 //     onTempo: () => { … },            // « Durées : … » (type à durée seulement)
+//     rpe: set.rpe,                    // RPE actuel (entrée « RPE »)
+//     onRpe: () => { … },              // « Ajouter un RPE » / « RPE : 8 »
 //     onAddTimer: () => { … },         // « Ajouter un minuteur » après la série
 //     onDelete: () => { … },           // « Supprimer la série »
 //   });
@@ -39,10 +41,11 @@
 // et .tempo-editor (css/components.css : passent au-dessus des modales).
 
 import { t } from '../i18n.js';
-import { escapeHtml } from '../utils/helpers.js';
+import { escapeHtml, formatNumber } from '../utils/helpers.js';
 import { openLayer } from '../back.js';
 import {
   setTypeAbbr, tempoPhases, isTempoType, normalizeTempo, formatTempo, TEMPO_MAX,
+  RPE_VALUES, normalizeRpe,
 } from '../utils/set-fields.js';
 
 /** Types de série proposés, dans l'ordre du menu. */
@@ -163,7 +166,7 @@ function _openPopover(anchor, { className, role, label, html, onClick, focus }) 
  * @returns {{ close: () => void }}
  */
 export function openSetTypeMenu(anchor, opts = {}) {
-  const { setNumber, current, tempo, onType, onTempo, onAddTimer, onDelete } = opts;
+  const { setNumber, current, tempo, rpe, onType, onTempo, onRpe, onAddTimer, onDelete } = opts;
   const sections = [];
 
   if (typeof onType === 'function') {
@@ -188,6 +191,17 @@ export function openSetTypeMenu(anchor, opts = {}) {
           <i class="fa-regular fa-stopwatch fa-lg" aria-hidden="true"></i>
         </span>
         <span class="set-type-menu__label">${escapeHtml(t('session.set_tempo', { v: formatTempo({ type: current, tempo }) }))}</span>
+      </button>`);
+  }
+
+  if (typeof onRpe === 'function') {
+    const value = normalizeRpe(rpe);
+    sections.push(`
+      <button type="button" class="session-type-popup__item" role="menuitem" data-menu="rpe">
+        <span class="session-type-popup__abbr set-type-menu__abbr--rpe">${escapeHtml(t('rpe.abbr'))}</span>
+        <span class="set-type-menu__label">${escapeHtml(value === null
+          ? t('rpe.add')
+          : t('rpe.current', { v: formatNumber(value) }))}</span>
       </button>`);
   }
 
@@ -225,8 +239,42 @@ export function openSetTypeMenu(anchor, opts = {}) {
       close(); // avant l'action : elle peut re-rendre la liste ou ouvrir une modale
       if (menu === 'type') onType(type);
       else if (menu === 'tempo') onTempo();
+      else if (menu === 'rpe') onRpe();
       else if (menu === 'timer') onAddTimer();
       else if (menu === 'delete') onDelete();
+    },
+  });
+}
+
+/**
+ * Choix du RPE d'une série (effort ressenti, 6 à 10 par demi-point) : une
+ * grille de valeurs et « Effacer ». Le choix ferme le sélecteur.
+ * @param {HTMLElement} anchor
+ * @param {object} opts
+ * @param {number} [opts.value] - RPE actuel
+ * @param {(rpe: number|null) => void} opts.onChange - null : RPE retiré
+ * @returns {{ close: () => void }}
+ */
+export function openRpePicker(anchor, { value, onChange }) {
+  const current = normalizeRpe(value);
+  const chips = RPE_VALUES.map((v) => `
+    <button type="button" class="rpe-picker__value${v === current ? ' rpe-picker__value--on' : ''}"
+            data-rpe="${v}" aria-pressed="${v === current}">${escapeHtml(formatNumber(v))}</button>`).join('');
+  return _openPopover(anchor, {
+    className: 'tempo-editor rpe-picker',
+    role: 'group',
+    label: t('rpe.title'),
+    html: `
+      <div class="tempo-editor__title">${escapeHtml(t('rpe.title'))}</div>
+      <p class="rpe-picker__hint">${escapeHtml(t('rpe.hint'))}</p>
+      <div class="rpe-picker__grid">${chips}</div>
+      ${current === null ? '' : `<button type="button" class="btn btn--ghost rpe-picker__clear" data-rpe="">${escapeHtml(t('rpe.clear'))}</button>`}`,
+    focus: current === null ? '[data-rpe="8"]' : '.rpe-picker__value--on',
+    onClick: (e, close) => {
+      const btn = e.target.closest('[data-rpe]');
+      if (!btn) return;
+      close();
+      onChange(btn.dataset.rpe === '' ? null : normalizeRpe(btn.dataset.rpe));
     },
   });
 }

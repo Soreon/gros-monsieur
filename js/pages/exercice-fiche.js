@@ -68,6 +68,7 @@ import {
   setTypeAbbr,
   isNumberedSet,
   formatTempo,
+  formatRpe,
 } from '../utils/set-fields.js';
 import { loadExerciseInstructions, instructionLang } from '../data/exercise-instructions.js';
 import {
@@ -764,7 +765,7 @@ export default class ExerciceFiche {
       return `
         <li class="ex-set${isPR ? ' ex-set--pr' : ''}${set.completed ? '' : ' ex-set--incomplete'}">
           ${typeHtml}
-          <span class="ex-set__value">${escapeHtml([formatSet(set, category) || '—', formatTempo(set)].filter(Boolean).join(' · '))}</span>
+          <span class="ex-set__value">${escapeHtml([[formatSet(set, category) || '—', formatRpe(set)].filter(Boolean).join(' '), formatTempo(set)].filter(Boolean).join(' · '))}</span>
           ${mark}
           ${e1rm > 0 ? `<span class="ex-set__e1rm">${escapeHtml(t('exercises.set_e1rm', { v: formatNumber(e1rm) }))}</span>` : ''}
         </li>`;

@@ -1305,3 +1305,13 @@
     font-size: var(--text-xl);
   }
 }
+
+/* RPE noté (« @8 ») sous la lettre de la série dans l'éditeur */
+.hist-edit-set__type:has(.hist-edit-set__rpe) {
+  flex-direction: column;
+  gap: 1px;
+}
+
+.hist-edit-set__rpe {
+  color: var(--text-2);
+}

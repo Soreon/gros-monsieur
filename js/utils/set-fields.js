@@ -52,6 +52,8 @@
  *   Séries à exécution contrôlée (positive, negative, isometric, tempo) :
  *   tempoPhases, isTempoType, normalizeTempo, suggestTempo, applySetType,
  *   formatTempo (« 5 s », « P3 I1 N3 »), formatTempoShort (« 5s », « 3·1·3 »)
+ *   RPE (`set.rpe`, effort ressenti de 1 à 10) : RPE_VALUES (choix proposés),
+ *   normalizeRpe(value) → number|null, formatRpe(set) → « @8 » ou ''
  *
  * Textes : clés `set.*` des fichiers de langue.
  */
@@ -447,6 +449,36 @@ export function formatTempoShort(set) {
  */
 export function setTypeAbbr(type) {
   return TYPE_ABBR_KEYS[type] ? t(TYPE_ABBR_KEYS[type]) : '';
+}
+
+// ── RPE (effort ressenti) ─────────────────────────────────────
+
+/**
+ * Valeurs proposées par le sélecteur de RPE (comme Strong : 6 à 10 par
+ * demi-point). Un RPE importé hors de cette liste reste accepté s'il est
+ * entre 1 et 10 (voir normalizeRpe).
+ */
+export const RPE_VALUES = [6, 6.5, 7, 7.5, 8, 8.5, 9, 9.5, 10];
+
+/**
+ * RPE valide : nombre de 1 à 10 arrondi au demi-point, sinon null.
+ * @param {*} value
+ * @returns {number|null}
+ */
+export function normalizeRpe(value) {
+  const n = Number(String(value ?? '').replace(',', '.'));
+  if (!Number.isFinite(n) || n < 1 || n > 10) return null;
+  return Math.round(n * 2) / 2;
+}
+
+/**
+ * RPE d'une série en texte court : « @8 », « @8,5 » ; '' si elle n'en a pas.
+ * @param {object} set
+ * @returns {string}
+ */
+export function formatRpe(set) {
+  const rpe = normalizeRpe(set?.rpe);
+  return rpe === null ? '' : `@${formatNumber(rpe)}`;
 }
 
 /**
