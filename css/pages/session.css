@@ -455,8 +455,11 @@
   width: calc(100% - 12px);
   box-sizing: border-box;
   margin: var(--space-2) 6px var(--space-1);
-  padding: var(--space-2) var(--space-3);
-  min-height: 40px;
+  /* Une ligne centrée dans 44 px : (44 − 18 de ligne − 3 de bordure) / 2.
+     Avec une hauteur minimale plus grande que le contenu, le surplus allait
+     sous le texte, collé en haut. */
+  padding: 11.5px var(--space-3);
+  min-height: 44px;
   max-height: 96px;
   background: var(--surface-1);
   border: 1.5px solid transparent;
@@ -464,7 +467,7 @@
   resize: none;
   color: var(--text-2);
   font-size: var(--text-sm);
-  line-height: 1.4;
+  line-height: 18px;
   font-family: inherit;
   outline: none;
 }
@@ -475,6 +478,53 @@
 }
 
 .session-exercise__note::placeholder {
+  color: var(--text-3);
+}
+
+/* Note épinglée : celle de la fiche de l'exercice, reprise à chaque séance */
+.session-exercise__pinned {
+  position: relative;
+  margin: var(--space-2) 6px 0;
+}
+
+/* Punaise centrée sur la première ligne : 1,5 (bordure) + 11,5 + 18 / 2 = 22 px */
+.session-exercise__pin {
+  position: absolute;
+  left: var(--space-3);
+  top: 22px;
+  transform: translateY(-50%);
+  font-size: 13px;
+  line-height: 1;
+  color: var(--accent-text);
+  pointer-events: none;
+}
+
+/* Mêmes mesures que la note de séance : une ligne centrée dans 44 px */
+.session-exercise__pinned-input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  max-height: 120px;
+  padding: 11.5px var(--space-3) 11.5px 34px;
+  background: var(--accent-dim);
+  border: 1.5px solid transparent;
+  border-radius: 12px;
+  resize: none;
+  field-sizing: content;
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-medium);
+  line-height: 18px;
+  font-family: inherit;
+  outline: none;
+}
+
+.session-exercise__pinned-input:focus {
+  border-color: var(--accent);
+}
+
+.session-exercise__pinned-input::placeholder {
   color: var(--text-3);
 }
 

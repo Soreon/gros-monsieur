@@ -48,6 +48,7 @@ import { showToast } from '../components/toast.js';
 import { confirmDialog, choiceDialog } from '../components/dialog.js';
 import { openExercisePicker } from '../components/exercise-picker.js';
 import { openSetTypeMenu, openTempoEditor } from '../components/set-type-menu.js';
+import { updateExerciseExtras, NOTE_MAX_LENGTH } from './exercice-form.js';
 
 // Clé localStorage du brouillon de séance active (persistance anti-crash/refresh)
 const DRAFT_KEY = 'gm-active-session';
@@ -124,6 +125,11 @@ export default class SessionOverlay {
     this._elapsed   = 0;          // seconds since session start
     this._minimized = false;
     this._prevSets  = {};          // {exerciseId: [{weight,reps,type}]} (séries complétées non-timer)
+    // Notes épinglées (exercise.note, la « note épinglée » de la fiche) :
+    // exercices dont la note vient d'être épinglée vide (champ affiché quand
+    // même) et enregistrements différés en attente, par exercice.
+    this._pinnedOpen  = new Set();
+    this._pinnedTimers = new Map();
     // Meilleur 1RM estimé de chaque exercice dans l'HISTORIQUE (séance en
     // cours exclue) : point de départ de la règle des records de stats.js.
     this._bestBefore = new Map();
@@ -1245,6 +1251,7 @@ export default class SessionOverlay {
           </button>
         </div>
         ${missingNotice}
+        ${this._pinnedNoteHtml(exercise, name)}
         <textarea
           class="session-exercise__note"
           placeholder="${escapeHtml(t('session.note_ph'))}"
@@ -1260,6 +1267,98 @@ export default class SessionOverlay {
           ${this._addSetHtml(ex)}
         </button>
       </div>`;
+  }
+
+  /**
+   * Note épinglée d'un exercice (Strong : « Pin note ») : la note de sa fiche,
+   * affichée et modifiable à chaque séance où il figure. Rien si l'exercice
+   * n'en a pas (sauf juste après « Épingler une note »).
+   */
+  _pinnedNoteHtml(exercise, name) {
+    if (!exercise) return '';
+    const note = exercise.note ?? '';
+    if (!note && !this._pinnedOpen.has(exercise.id)) return '';
+    return `
+        <div class="session-exercise__pinned">
+          <i class="fa-solid fa-thumbtack session-exercise__pin" aria-hidden="true"></i>
+          <textarea class="session-exercise__pinned-input" rows="1" maxlength="${NOTE_MAX_LENGTH}"
+                    data-action="pinned-input" data-exercise-id="${escapeHtml(exercise.id)}"
+                    placeholder="${escapeHtml(t('session.pinned_note_ph'))}"
+                    aria-label="${escapeHtml(t('session.pinned_note_aria', { name }))}">${escapeHtml(note)}</textarea>
+        </div>`;
+  }
+
+  /** Note épinglée tapée : copie en mémoire, autres blocs du même exercice, enregistrement différé. */
+  _onPinnedInput(input) {
+    const id = input.dataset.exerciseId;
+    const note = input.value;
+    this._exercises = this._exercises.map(ex => (ex.id === id ? { ...ex, note } : ex));
+    this._overlay.querySelectorAll('[data-action="pinned-input"]').forEach((other) => {
+      if (other !== input && other.dataset.exerciseId === id) other.value = note;
+    });
+    clearTimeout(this._pinnedTimers.get(id));
+    this._pinnedTimers.set(id, setTimeout(() => this._flushPinnedNote(id), 600));
+  }
+
+  /** Enregistre tout de suite la note épinglée en attente de l'exercice `id`. */
+  async _flushPinnedNote(id) {
+    if (!this._pinnedTimers.has(id)) return;
+    clearTimeout(this._pinnedTimers.get(id));
+    this._pinnedTimers.delete(id);
+    const note = this._getExercise(id)?.note ?? '';
+    try {
+      await updateExerciseExtras(id, { note });
+    } catch (err) {
+      console.error('[Session] Note épinglée non enregistrée :', err);
+      showToast(t('session.pinned_note_error'), 'error');
+    }
+  }
+
+  /** Enregistre toutes les notes épinglées en attente (fin de séance, fermeture). */
+  _flushAllPinnedNotes() {
+    return Promise.all([...this._pinnedTimers.keys()].map(id => this._flushPinnedNote(id)));
+  }
+
+  /**
+   * « Épingler une note » : la note de séance de ce bloc devient la note
+   * épinglée de l'exercice (ou un champ vide s'ouvre pour l'écrire).
+   */
+  async _pinNote(ex) {
+    const exercise = this._getExercise(ex.exerciseId);
+    if (!exercise) return;
+    const text = String(ex.note ?? '').trim();
+    if (text) {
+      this._exercises = this._exercises.map(e => (e.id === exercise.id ? { ...e, note: text } : e));
+      ex.note = '';
+      this._saveDraft();
+      this._pinnedTimers.set(exercise.id, null);
+      await this._flushPinnedNote(exercise.id);
+    } else {
+      this._pinnedOpen.add(exercise.id);
+    }
+    if (!this._session) return;
+    this._render();
+    const idx = this._session.exercises.indexOf(ex);
+    document.querySelector(`#session-ex-${idx} [data-action="pinned-input"]`)?.focus();
+  }
+
+  /**
+   * « Désépingler la note » : elle n'apparaîtra plus aux prochaines séances ;
+   * pour celle-ci, elle redevient la note de séance du bloc s'il n'en a pas.
+   */
+  async _unpinNote(ex) {
+    const exercise = this._getExercise(ex.exerciseId);
+    if (!exercise) return;
+    const text = String(exercise.note ?? '').trim();
+    if (text && !String(ex.note ?? '').trim()) {
+      ex.note = text;
+      this._saveDraft();
+    }
+    this._pinnedOpen.delete(exercise.id);
+    this._exercises = this._exercises.map(e => (e.id === exercise.id ? { ...e, note: '' } : e));
+    this._pinnedTimers.set(exercise.id, null);
+    await this._flushPinnedNote(exercise.id);
+    if (this._session) this._render();
   }
 
   // ---------------------------------------------------------------------------
@@ -1453,6 +1552,12 @@ export default class SessionOverlay {
       return;
     }
 
+    // Note épinglée (enregistrée sur l'exercice, pas dans la séance)
+    if (e.target.dataset.action === 'pinned-input') {
+      this._onPinnedInput(e.target);
+      return;
+    }
+
     // Note textarea
     if (e.target.dataset.action === 'note-input') {
       const idx = parseInt(e.target.dataset.exIdx);
@@ -1498,6 +1603,10 @@ export default class SessionOverlay {
 
   _onOverlayFocusOut(e) {
     const input = e.target;
+    if (input?.dataset?.action === 'pinned-input') {
+      this._flushPinnedNote(input.dataset.exerciseId);
+      return;
+    }
     if (!this._session || input?.dataset?.field !== 'duration') return;
     const set = this._session.exercises[Number(input.dataset.exIdx)]?.sets[Number(input.dataset.si)];
     if (!set) return;
@@ -1855,6 +1964,8 @@ export default class SessionOverlay {
     if (!ex) return;
     const count = this._session.exercises.length;
     const inSuperset = !!supersetGroups(this._session.exercises)[exIdx];
+    const exercise = this._getExercise(ex.exerciseId);
+    const pinned = !!(exercise?.note || (exercise && this._pinnedOpen.has(exercise.id)));
 
     // « Monter » / « Descendre » : chemin visible du réordonnancement, qui
     // n'existait que par un appui long sur le nom de l'exercice.
@@ -1862,6 +1973,10 @@ export default class SessionOverlay {
       // Durées de repos : réglées sur l'exercice lui-même, donc pas sans lui
       this._getExercise(ex.exerciseId) && { value: 'rest', label: t('session.rest_settings'), icon: 'fa-regular fa-stopwatch' },
       { value: 'plates',  label: t('plates.title'),             icon: 'fa-solid fa-calculator' },
+      // Note épinglée : enregistrée sur l'exercice, donc pas sans lui
+      exercise && (pinned
+        ? { value: 'unpin', label: t('session.unpin_note'), icon: 'fa-solid fa-thumbtack-slash' }
+        : { value: 'pin',   label: t('session.pin_note'),   icon: 'fa-solid fa-thumbtack' }),
       count > 1 && {
         value: 'superset', icon: 'fa-solid fa-link',
         label: t(inSuperset ? 'session.superset_add' : 'session.superset_with'),
@@ -1882,6 +1997,8 @@ export default class SessionOverlay {
     switch (choice) {
       case 'rest':    this._openRestSettings(ex);     break;
       case 'plates':  this._openPlateCalc(idx);       break;
+      case 'pin':        this._pinNote(ex);             break;
+      case 'unpin':      this._unpinNote(ex);           break;
       case 'superset':   this._pickSupersetPartner(ex); break;
       case 'unsuperset':
         unlinkSuperset(this._session.exercises, idx);
@@ -2342,6 +2459,7 @@ export default class SessionOverlay {
     // l'écriture ne doit pas enregistrer la séance deux fois.
     if (this._finishing || !this._session) return;
     this._finishing = true;
+    this._flushAllPinnedNotes();   // note épinglée en cours de frappe
     try {
       const session = this._session;
       let done = 0;
@@ -4113,6 +4231,7 @@ export default class SessionOverlay {
 
   /** Nettoyage complet (listeners globaux, timers, wake lock). */
   destroy() {
+    this._flushAllPinnedNotes();
     this._stopTimer();
     this._stopRestTimerImmediate();
     this._stopGlobalTimer();
