@@ -2417,7 +2417,12 @@ export default class SessionOverlay {
           return timer;
         }
         const target = targets[n++];
-        return { type: set.type || 'normal', weight: target?.weight || 0, reps: target?.reps || 0 };
+        const out = { type: set.type || 'normal', weight: target?.weight || 0, reps: target?.reps || 0 };
+        // Cibles de durée et de distance conservées aussi (exercices de durée,
+        // cardio) : sans elles, accepter la mise à jour les effaçait.
+        if (target?.duration > 0) out.duration = target.duration;
+        if (target?.distance > 0) out.distance = target.distance;
+        return out;
       });
       return { ...(src || {}), exerciseId: block.exerciseId, sets, note: src?.note ?? '' };
     });
