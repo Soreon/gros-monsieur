@@ -100,9 +100,13 @@ function startServer() {
   });
 }
 
-/** Lance Edge sans interface. */
+/**
+ * Lance un Chromium sans interface : Edge par défaut (installé sur le poste).
+ * GM_BROWSER_CHANNEL change de navigateur (ex. « chrome » sur le serveur
+ * d'intégration continue, où Chrome est préinstallé et Edge non).
+ */
 function launchBrowser() {
-  return chromium.launch({ channel: 'msedge', headless: true });
+  return chromium.launch({ channel: process.env.GM_BROWSER_CHANNEL || 'msedge', headless: true });
 }
 
 /**

@@ -1,0 +1,45 @@
+# À chaque push sur master (et sur toute proposition de modification) :
+# contrôle du service worker, puis suite complète des tests navigateur.
+#
+# Ce workflow ne bloque pas la publication : GitHub Pages sert `master` tel quel,
+# indépendamment de lui. Une croix rouge sur le commit signale une régression,
+# elle n'empêche pas la mise en ligne.
+name: Tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Service worker et tests navigateur
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      # sw.js doit être à jour : sinon un fichier manquerait hors ligne.
+      - run: npm run sw:check
+      # Chrome est préinstallé sur le serveur ; en local les tests utilisent Edge.
+      - run: npm test
+        env:
+          GM_BROWSER_CHANNEL: chrome
+      # Captures d'écran des tests en échec (tests/.out).
+      - name: Captures des échecs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: captures-echec
+          path: tests/.out
+          if-no-files-found: ignore
+          retention-days: 7
