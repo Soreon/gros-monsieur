@@ -377,8 +377,8 @@ module.exports = [
       };
       const fr = await steps();
       assert.strictEqual(fr.length, 7);
-      assert.strictEqual(fr[0], 'Allonge-toi à plat sur un banc, les pieds à plat au sol et le dos plaqué contre le banc.');
-      assert.strictEqual(fr[6], 'Répète le nombre de répétitions souhaité.');
+      assert.strictEqual(fr[0], 'Allongez-vous à plat sur un banc, les pieds à plat au sol et le dos plaqué contre le banc.');
+      assert.strictEqual(fr[6], 'Répétez le nombre de répétitions souhaité.');
       assert.match(await page.locator('#ex-fiche-instructions h2').innerText(), /instructions/i);
       await shot(h, 'fiche-apropos-instructions-sombre');
       await setTheme(page, 'light');
@@ -834,7 +834,7 @@ module.exports = [
       assert.deepStrictEqual(out.badInstructions, [], 'au moins deux étapes, en français et en anglais');
       assert.strictEqual(out.media, false, 'aucune image, animation ni lien du jeu de données');
       assert.strictEqual(out.english, 'Stand with your feet shoulder-width apart, toes slightly turned out.');
-      assert.strictEqual(out.french, 'Tiens-toi debout, les pieds écartés à la largeur des épaules, les orteils légèrement tournés vers l\'extérieur.');
+      assert.strictEqual(out.french, 'Tenez-vous debout, les pieds écartés à la largeur des épaules, les orteils légèrement tournés vers l\'extérieur.');
       assert.deepStrictEqual(out.missing, []);
       assert.deepStrictEqual(out.strongMisses, [], 'noms Strong reconnus');
       assert.strictEqual(out.own, 'perso-pull');
