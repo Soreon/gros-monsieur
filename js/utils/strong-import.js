@@ -117,6 +117,9 @@ const STRONG_NAME_ALIASES = {
   'lunge (bodyweight)':           'ex_lunges_bodyweight',
   // Charges
   'lunge (dumbbell)':             'ex_lunges_dumbbell',
+  'chest fly':                    'ex_pec_deck_machine',
+  'straight arm pulldown':        'ex_straight_arm_pulldown_cable',
+  'straight arm pulldows':        'ex_straight_arm_pulldown_cable',   // faute de frappe courante dans Strong
   'bench press (dumbbell)':       'ex_dumbbell_press',
   'incline bench press (dumbbell)': 'ex_incline_dumbbell_press',
   'overhead press (dumbbell)':    'ex_shoulder_press_dumbbell',
