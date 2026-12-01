@@ -3,14 +3,14 @@
  * Gros Monsieur PWA
  *
  * Génère des chaînes SVG responsives à partir de séries de points.
- * Seule dépendance : helpers.js (formatDateShort, escapeHtml).
+ * Seule dépendance : helpers.js (formatDateShort, formatNumber, escapeHtml).
  *
  * Règles de style :
  * - Couleurs uniquement via tokens CSS (lisible dans les deux thèmes).
  * - Le texte utilise TOUJOURS les tokens de texte, jamais la couleur de série.
  */
 
-import { formatDateShort, escapeHtml } from './helpers.js';
+import { formatDateShort, formatNumber, escapeHtml } from './helpers.js';
 
 // ── Constantes de mise en page (unités viewBox) ──────────────
 
@@ -76,12 +76,14 @@ function _niceTicks(min, max) {
 }
 
 /**
- * Formate un nombre pour affichage (supprime le bruit flottant).
+ * Formate un nombre pour affichage : deux décimales au plus (supprime le bruit
+ * flottant), écrit dans la langue active — « 83,2 » en français, « 83.2 » en
+ * anglais. Formateur par défaut des graduations et du label de valeur.
  * @param {number} v
  * @returns {string}
  */
 function _fmtNum(v) {
-  return String(Math.round(v * 100) / 100);
+  return formatNumber(v, 2);
 }
 
 /**
@@ -115,8 +117,9 @@ function _px(v) {
  * @param {(v: number) => string} [options.formatValue] - Formateur du label
  *   de valeur (dernier point). Le résultat est échappé avant injection.
  * @param {(v: number) => string} [options.formatTick] - Formateur des
- *   graduations de l'axe Y (ex. nombre écrit dans la langue active).
- *   Défaut : nombre brut. Le résultat est échappé avant injection.
+ *   graduations de l'axe Y. Défaut : le nombre écrit dans la langue active
+ *   (formatNumber : « 83,2 » en français). Le résultat est échappé avant
+ *   injection.
  * @returns {string} Markup SVG, ou '' si aucun point exploitable
  */
 export function lineChart(points, options = {}) {

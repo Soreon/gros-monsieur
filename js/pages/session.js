@@ -1,4 +1,4 @@
-import { t, tn } from '../i18n.js';
+import { t, tn, getLocale } from '../i18n.js';
 import {
   uid,
   formatDuration,
@@ -19,7 +19,21 @@ import {
   computeBestSet,
   hasCompletedSet,
   sortChronologically,
+  categoryMap,
 } from '../utils/stats.js';
+import {
+  SET_FIELDS,
+  setColumns,
+  fieldValue,
+  formatSet,
+  formatFieldValue,
+  parseFieldValue,
+  formatClock,
+  typingClock,
+  durationFromDigits,
+  setTypeAbbr,
+  isNumberedSet,
+} from '../utils/set-fields.js';
 import { setState } from '../store.js';
 import { openLayer } from '../back.js';
 import { openModal, closeModal } from '../components/modal.js';
@@ -51,6 +65,43 @@ const TIMER_PRESETS       = [60, 120, 180, 240];
 const TIMER_CUSTOM_MAX    = 8;     // nombre de durées personnalisées conservées
 const TIMER_MIN_SECONDS   = 5;
 const TIMER_MAX_SECONDS   = 3600;
+
+// Repos automatique : pas des boutons − / + de la barre de repos, quand le
+// profil n'en fixe pas (settings.restTimer.stepSeconds).
+const REST_STEP_DEFAULT   = 15;
+// Types de série qui ont leur propre durée de repos sur l'exercice
+// (`exercise.rest.{work,warmup,drop}`) ; l'échec se repose comme une série de travail.
+const REST_KINDS          = ['work', 'warmup', 'drop'];
+
+/**
+ * Tranches horaires du nom automatique d'une séance libre (« Séance du
+ * matin »…) : [heure de début incluse, clé de traduction], dans l'ordre.
+ */
+const AUTO_NAME_SLOTS = [
+  [5,  'session.auto_name_morning'],
+  [12, 'session.auto_name_noon'],
+  [14, 'session.auto_name_afternoon'],
+  [18, 'session.auto_name_evening'],
+  [22, 'session.auto_name_night'],
+];
+
+/** Nom automatique d'une séance libre selon l'heure de son début. */
+export function autoSessionName(timestamp = Date.now()) {
+  const hour = new Date(timestamp).getHours();
+  let key = 'session.auto_name_night'; // avant 5 h
+  for (const [from, slotKey] of AUTO_NAME_SLOTS) {
+    if (hour >= from) key = slotKey;
+  }
+  return t(key);
+}
+
+/** Structure d'une liste de blocs d'exercice : ordre des exercices et nombre de séries. */
+function structureOf(blocks) {
+  return (Array.isArray(blocks) ? blocks : []).map((block) => {
+    const count = (Array.isArray(block?.sets) ? block.sets : []).filter(s => s && s.type !== 'timer').length;
+    return `${block?.exerciseId}×${count}`;
+  }).join('|');
+}
 
 export default class SessionOverlay {
   constructor() {
@@ -90,6 +141,8 @@ export default class SessionOverlay {
     this._restDoneTimeout = null; // setTimeout de nettoyage post-fin (2.5 s)
     this._restEx        = null; // référence de l'exercice (objet) qui a déclenché le repos
     this._restSet       = null; // référence du set timer (objet) — insensible aux splice/reorder
+    this._restAnchor    = null; // série cochée qui a lancé un repos automatique (la barre se place sous elle)
+    this._restPaused    = false; // repos en pause : _restRemaining est figé, plus d'échéance
 
     // Global timer state (pill header + modale, indépendant)
     this._globalInterval  = null;
@@ -123,6 +176,12 @@ export default class SessionOverlay {
     // Since innerHTML is replaced on each _render(), using delegation on the
     // persistent element means handlers always work without re-attaching.
     this._overlay.addEventListener('input',       e => this._onOverlayInput(e));
+    this._overlay.addEventListener('focusout',    e => this._onOverlayFocusOut(e));
+    this._overlay.addEventListener('focusin',     e => this._onOverlayFocusIn(e));
+    // Appui long sur le nom d'un exercice : pas de menu contextuel du système
+    this._overlay.addEventListener('contextmenu', e => {
+      if (e.target.closest?.('.session-exercise__name')) e.preventDefault();
+    });
     this._overlay.addEventListener('click',       e => this._onOverlayClick(e));
     this._overlay.addEventListener('touchstart',  e => this._onTouchStart(e),  { passive: true });
     this._overlay.addEventListener('touchmove',   e => this._onTouchMove(e),   { passive: false });
@@ -211,11 +270,14 @@ export default class SessionOverlay {
     }
 
     // Build session
+    const startTime = Date.now();
     this._session = {
       id: uid(),
       routineId: routineId || null,
-      name: routine ? routine.name : t('session.free_name'),
-      startTime: Date.now(),
+      // Séance libre : nommée d'après l'heure (« Séance du matin »…), modifiable
+      name: routine ? routine.name : autoSessionName(startTime),
+      startTime,
+      note: '',
       exercises: routineExercises.map(ex => ({
         exerciseId: ex.exerciseId,
         // Nom recopié : il reste affichable si l'exercice est supprimé de la
@@ -226,17 +288,21 @@ export default class SessionOverlay {
           if (s.type === 'timer') {
             return { type: 'timer', duration: s.duration, completed: false, weight: 0, reps: 0, isPR: false };
           }
-          return {
-            type:      s.type   || 'normal',
-            weight:    s.weight || 0,
-            reps:      s.reps   || 0,
-            completed: false,
-            isPR:      false,
-          };
+          // Valeurs cibles de la routine : de vraies valeurs. Un champ laissé
+          // vide dans la routine reste vide ici et montre, en gris, la valeur
+          // de la dernière fois (voir _ghostFor).
+          const set = this._emptySet(s.type);
+          for (const field of SET_FIELDS) {
+            if (fieldValue(s, field) > 0) set[field] = fieldValue(s, field);
+          }
+          return set;
         }),
         note: ex.note || '',
       })),
     };
+    // Structure de départ : sert, à la fin, à savoir si la séance s'est
+    // écartée de sa routine (voir _routineProposal).
+    this._session.startStructure = structureOf(this._session.exercises);
     this._finishing = false;
     this._minimized = false;
 
@@ -326,7 +392,6 @@ export default class SessionOverlay {
     this._resumeTimers();
 
     this._render();
-    if (this._restInterval) this._insertRestTimerBar();
     if (this._pendingModalOpen) {
       this._pendingModalOpen = false;
       this._showTimerModal();
@@ -357,6 +422,8 @@ export default class SessionOverlay {
 
     // Durées proposées par la fenêtre du minuteur (repos par défaut, « Mes durées »)
     this._refreshTimerDurations();
+    // Repos annoncé par « Ajouter une série » (repos par défaut, démarrage automatique)
+    this._refreshAddSetLabels();
 
     // Colonne « précédent » : dépend du réglage previousSets
     if ((before.previousSets || 'same_routine') !== (this._settings.previousSets || 'same_routine')) {
@@ -365,6 +432,19 @@ export default class SessionOverlay {
       // Séries cochées verrouillées ou non : champs à redessiner
       this._reRenderAllSets();
     }
+  }
+
+  /** Remet à jour le libellé des boutons « Ajouter une série » (repos annoncé). */
+  _refreshAddSetLabels() {
+    this._session?.exercises.forEach((ex, exIdx) => {
+      const btn = this._overlay.querySelector(`.session-add-set[data-ex-idx="${exIdx}"]`);
+      if (btn) btn.innerHTML = this._addSetHtml(ex);
+    });
+  }
+
+  /** Contenu du bouton « Ajouter une série », avec le repos qui suivra la série. */
+  _addSetHtml(ex) {
+    return `<i class="fa-solid fa-plus" aria-hidden="true"></i>${t('session.add_series')}${this._addSetRestHint(ex)}`;
   }
 
   /** Relit l'historique pour la colonne « précédent », puis redessine les séries. */
@@ -416,15 +496,23 @@ export default class SessionOverlay {
   _saveTimers() {
     try {
       const state = {};
-      if (this._restInterval && this._restEndsAt > Date.now()) {
+      if ((this._restInterval && this._restEndsAt > Date.now()) || this._restPaused) {
         const { exIdx, si } = this._restIndices();
         state.rest = {
           endsAt: this._restEndsAt,
           total:  this._restTotal,
           exIdx,
           si,
+          // Série cochée sous laquelle se place la barre d'un repos automatique
+          anchorSi: (this._restEx && this._restAnchor) ? this._restEx.sets.indexOf(this._restAnchor) : -1,
           exId:   this._restEx?.exerciseId ?? null,
         };
+        // En pause : plus d'échéance, seul le temps restant est gardé
+        if (this._restPaused) {
+          state.rest.paused    = true;
+          state.rest.remaining = this._restRemaining;
+          delete state.rest.endsAt;
+        }
       }
       if (this._globalInterval && this._globalEndsAt > Date.now()) {
         state.global = { endsAt: this._globalEndsAt, total: this._globalTotal };
@@ -452,7 +540,8 @@ export default class SessionOverlay {
     if (!saved) return;
     const now = Date.now();
 
-    if (saved.rest?.endsAt > now) {
+    const restPaused = !!saved.rest?.paused && saved.rest.remaining > 0;
+    if (saved.rest?.endsAt > now || restPaused) {
       // Re-liaison des références exercice/série (perdues au JSON.parse du
       // brouillon) : index d'abord, validé par exerciseId, sinon recherche.
       let ex = this._session.exercises[saved.rest.exIdx] ?? null;
@@ -461,6 +550,16 @@ export default class SessionOverlay {
       }
       this._restEx        = ex;
       this._restSet       = (ex && Number.isInteger(saved.rest.si)) ? (ex.sets[saved.rest.si] ?? null) : null;
+      this._restAnchor    = (ex && saved.rest.anchorSi >= 0) ? (ex.sets[saved.rest.anchorSi] ?? null) : null;
+    }
+    if (restPaused) {
+      // Repos mis en pause avant la fermeture : il le reste, sans échéance
+      // (donc sans notification système à reprogrammer).
+      this._restPaused    = true;
+      this._restEndsAt    = 0;
+      this._restRemaining = Math.round(saved.rest.remaining);
+      this._restTotal     = Math.max(saved.rest.total || 0, this._restRemaining);
+    } else if (saved.rest?.endsAt > now) {
       this._restEndsAt    = saved.rest.endsAt;
       this._restRemaining = Math.max(0, Math.ceil((saved.rest.endsAt - now) / 1000));
       this._restTotal     = Math.max(saved.rest.total || 0, this._restRemaining);
@@ -483,7 +582,7 @@ export default class SessionOverlay {
 
     // Échéances passées pendant la fermeture : la notification a déjà sonné,
     // on repart proprement.
-    if (!this._restInterval && !this._globalInterval) {
+    if (!this._restActive() && !this._globalInterval) {
       try { localStorage.removeItem(TIMERS_KEY); } catch { /* non bloquant */ }
     }
     // Filet pour Android < 8 (pas de setTimeoutAfter) : retire une éventuelle
@@ -503,11 +602,34 @@ export default class SessionOverlay {
    */
   _computePRHistory(sessions) {
     const best = new Map();
+    const categories = this._categories();
     for (const sess of sortChronologically(sessions)) {
       if (sess.id === this._session?.id) continue;
-      deriveSession(sess, best);
+      deriveSession(sess, best, categories);
     }
     this._bestBefore = best;
+  }
+
+  /** Table « id d'exercice → catégorie » : elle fixe la règle de score de stats.js. */
+  _categories() {
+    return categoryMap(this._exercises);
+  }
+
+  /**
+   * Catégorie d'un bloc de la séance : celle de l'exercice, à défaut celle
+   * recopiée dans le bloc (exercice supprimé depuis). Elle décide des colonnes
+   * de saisie (set-fields.js).
+   */
+  _categoryOf(ex) {
+    return this._getExercise(ex.exerciseId)?.category ?? ex.category;
+  }
+
+  /** Série vide (aucune valeur saisie) du type donné. */
+  _emptySet(type = 'normal') {
+    return {
+      type: type && type !== 'timer' ? type : 'normal',
+      weight: 0, reps: 0, completed: false, isPR: false,
+    };
   }
 
   /**
@@ -522,7 +644,7 @@ export default class SessionOverlay {
   _refreshRecords() {
     const gained = new Set();
     if (!this._session) return gained;
-    const derived = deriveSession(this._session, new Map(this._bestBefore));
+    const derived = deriveSession(this._session, new Map(this._bestBefore), this._categories());
     if (!derived) return gained;
     this._session.exercises.forEach((ex, i) => {
       const fixed = derived.exercises[i];
@@ -587,6 +709,96 @@ export default class SessionOverlay {
       if (ex.sets[i]?.type !== 'timer') idx++;
     }
     return prev[idx];
+  }
+
+  /**
+   * Valeurs « fantômes » d'une série : ce que ses champs vides montrent en
+   * gris, et ce que cocher la série sans rien saisir valide (comme Strong).
+   *
+   *  - d'abord la série de même rang de la dernière fois (colonne « précédent ») ;
+   *  - un POIDS réellement saisi plus haut dans le bloc prend le pas dessus :
+   *    60 kg tapés en série 1 deviennent le poids proposé aux séries suivantes ;
+   *  - à défaut de « dernière fois » (série ajoutée en plus), la valeur de la
+   *    série d'au-dessus.
+   * Les échauffements et les autres séries ne se proposent pas leurs valeurs.
+   *
+   * @returns {object} champ → valeur (> 0), pour les seules colonnes de la catégorie
+   */
+  _ghostFor(ex, si) {
+    const ghost = {};
+    const set = ex.sets[si];
+    if (!set || set.type === 'timer') return ghost;
+    const prev = this._prevSetFor(ex, si);
+    const isWarmup = set.type === 'warmup';
+
+    // Série d'au-dessus (même nature) qui porte une vraie valeur pour ce champ
+    const above = (field) => {
+      for (let i = si - 1; i >= 0; i--) {
+        const other = ex.sets[i];
+        if (!other || other.type === 'timer' || (other.type === 'warmup') !== isWarmup) continue;
+        if (fieldValue(other, field) > 0) return fieldValue(other, field);
+      }
+      return 0;
+    };
+
+    for (const { field } of setColumns(this._categoryOf(ex))) {
+      const fromPrev  = fieldValue(prev, field);
+      const fromAbove = above(field);
+      const value = field === 'weight' ? (fromAbove || fromPrev) : (fromPrev || fromAbove);
+      if (value > 0) ghost[field] = value;
+    }
+    return ghost;
+  }
+
+  /** Valeur fantôme telle qu'on l'écrit en gris dans un champ. */
+  _ghostText(field, value) {
+    return field === 'duration' ? formatClock(value) : formatNumber(value);
+  }
+
+  /** Cocher une série sans rien saisir : ses champs vides prennent les valeurs fantômes. */
+  _applyGhost(ex, si) {
+    const set = ex.sets[si];
+    const ghost = this._ghostFor(ex, si);
+    for (const [field, value] of Object.entries(ghost)) {
+      if (!(fieldValue(set, field) > 0)) set[field] = value;
+    }
+  }
+
+  /**
+   * Met à jour, sans redessiner (le champ en cours de saisie garde le focus),
+   * les valeurs grises des champs vides d'un bloc : un poids vient d'être tapé
+   * plus haut.
+   */
+  _syncGhosts(exIdx) {
+    const ex = this._session?.exercises[exIdx];
+    const setsEl = document.getElementById(`session-sets-${exIdx}`);
+    if (!ex || !setsEl) return;
+    const cache = new Map();
+    setsEl.querySelectorAll('.session-set-row__input[data-field]').forEach((input) => {
+      const si = Number(input.dataset.si);
+      if (!cache.has(si)) cache.set(si, this._ghostFor(ex, si));
+      const value = cache.get(si)[input.dataset.field];
+      input.placeholder = value > 0 ? this._ghostText(input.dataset.field, value) : '—';
+    });
+  }
+
+  /** Recopie dans la série les valeurs de la dernière fois (appui sur « précédent »). */
+  _copyPrev(exIdx, si) {
+    const ex   = this._session?.exercises[exIdx];
+    const set  = ex?.sets[si];
+    const prev = ex ? this._prevSetFor(ex, si) : null;
+    if (!set || !prev || set.type === 'timer') return;
+    if (this._settings.lockCompletedSets && set.completed) return;
+    for (const { field } of setColumns(this._categoryOf(ex))) {
+      const value = fieldValue(prev, field);
+      if (value > 0) set[field] = value;
+      else if (field === 'weight' || field === 'reps') set[field] = 0;
+      else delete set[field];
+    }
+    if (set.completed) this._refreshRecords();
+    this._saveDraft();
+    this._reRenderSetsSection(exIdx);
+    this._syncRecordBadges();
   }
 
   // ---------------------------------------------------------------------------
@@ -710,7 +922,7 @@ export default class SessionOverlay {
     const el = document.getElementById('session-bar-countdown');
     if (!el) return;
     const secs = this._globalInterval ? this._globalRemaining
-               : this._restInterval   ? this._restRemaining
+               : this._restActive()   ? this._restRemaining
                : null;
     if (secs === null) {
       el.textContent = '';
@@ -738,9 +950,7 @@ export default class SessionOverlay {
     this._overlay.innerHTML = `
       <div class="session">
         ${this._buildHeader()}
-        <div class="session__title-row">
-          <span class="session__name">${escapeHtml(this._session.name)}</span>
-        </div>
+        ${this._buildTitle()}
         <div class="session__content" id="session-content">
           ${exercisesHtml}
           <div class="session__bottom-actions">
@@ -761,9 +971,122 @@ export default class SessionOverlay {
     }
 
     // Re-insert inline bar and update header pill if a countdown was already running
-    if (this._restInterval !== null) {
+    if (this._restActive()) {
       this._insertRestTimerBar();
     }
+  }
+
+  /**
+   * Titre de la séance : un bouton qui ouvre la fenêtre « Modifier la séance »
+   * (nom, heure de début, note). La note, si elle existe, est rappelée dessous.
+   */
+  _buildTitle() {
+    const note = (this._session.note || '').trim();
+    return `
+        <div class="session__title-row">
+          <button type="button" class="session__name-btn" data-action="edit-session"
+                  aria-label="${escapeHtml(t('session.edit_aria', { name: this._session.name }))}">
+            <span class="session__name">${escapeHtml(this._session.name)}</span>
+            <i class="fa-solid fa-pen session__name-icon" aria-hidden="true"></i>
+          </button>
+        </div>
+        ${note ? `<p class="session__note">${escapeHtml(note)}</p>` : ''}`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Modifier la séance en cours : nom, heure de début, note
+  // ---------------------------------------------------------------------------
+
+  /** Valeur d'un `<input type="datetime-local">` (heure locale, à la minute). */
+  _toLocalInput(timestamp) {
+    const d = new Date(timestamp);
+    const p = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  _openSessionEdit() {
+    const session = this._session;
+    if (!session) return;
+    const now = Date.now();
+
+    const { el } = openModal(`
+      <div class="modal session-edit" role="dialog" aria-modal="true" aria-labelledby="session-edit-title">
+        <div class="modal__handle"></div>
+        <h2 class="session-edit__title" id="session-edit-title">${escapeHtml(t('session.edit_title'))}</h2>
+        <label class="session-edit__field">
+          <span class="session-edit__label">${escapeHtml(t('session.edit_name'))}</span>
+          <input class="session-edit__input" id="session-edit-name" type="text" maxlength="60"
+                 autocomplete="off" value="${escapeHtml(session.name)}">
+        </label>
+        <label class="session-edit__field">
+          <span class="session-edit__label">${escapeHtml(t('session.edit_start'))}</span>
+          <input class="session-edit__input" id="session-edit-start" type="datetime-local"
+                 value="${this._toLocalInput(session.startTime)}" max="${this._toLocalInput(now)}">
+        </label>
+        <label class="session-edit__field">
+          <span class="session-edit__label">${escapeHtml(t('session.edit_note'))}</span>
+          <textarea class="session-edit__input session-edit__note" id="session-edit-note" rows="3"
+                    maxlength="500" placeholder="${escapeHtml(t('session.edit_note_ph'))}">${escapeHtml(session.note || '')}</textarea>
+        </label>
+        <p class="session-edit__error" id="session-edit-error" role="alert" hidden></p>
+        <div class="session-edit__actions">
+          <button type="button" class="session-edit__btn session-edit__btn--cancel" data-action="session-edit-cancel">${escapeHtml(t('action.cancel'))}</button>
+          <button type="button" class="session-edit__btn session-edit__btn--save" data-action="session-edit-save">${escapeHtml(t('action.save'))}</button>
+        </div>
+      </div>`, {
+      onClick: (e) => {
+        const action = e.target.closest('[data-action]')?.dataset.action;
+        if (action === 'session-edit-cancel') {
+          closeModal();
+        } else if (action === 'session-edit-save') {
+          const error = this._applySessionEdit(session, {
+            name:  el.querySelector('#session-edit-name').value,
+            start: el.querySelector('#session-edit-start').value,
+            note:  el.querySelector('#session-edit-note').value,
+          });
+          if (error) {
+            const errorEl = el.querySelector('#session-edit-error');
+            errorEl.textContent = error;
+            errorEl.hidden = false;
+          } else {
+            closeModal();
+          }
+        }
+      },
+    });
+  }
+
+  /**
+   * Applique les champs de la fenêtre « Modifier la séance ».
+   * @returns {string|null} message d'erreur, ou null si tout est appliqué
+   */
+  _applySessionEdit(session, { name, start, note }) {
+    if (this._session !== session) return null;
+
+    // Heure de début : un champ vidé garde l'heure actuelle ; jamais dans le futur
+    let startTime = session.startTime;
+    if (start) {
+      const parsed = new Date(start).getTime();
+      if (!Number.isFinite(parsed)) return t('session.edit_start_invalid');
+      // Le champ est à la minute : on ne touche pas aux secondes si la minute n'a pas changé
+      if (this._toLocalInput(parsed) !== this._toLocalInput(session.startTime)) startTime = parsed;
+    }
+    if (startTime > Date.now()) return t('session.edit_start_future');
+
+    const typed = name.trim();
+    // Nom automatique d'une séance libre laissé tel quel : il suit la nouvelle
+    // heure de début. Un nom effacé garde l'ancien.
+    const wasAuto = !session.routineId && session.name === autoSessionName(session.startTime);
+    if (wasAuto && (!typed || typed === session.name)) session.name = autoSessionName(startTime);
+    else if (typed) session.name = typed;
+    session.startTime = startTime;
+    session.note = note.trim();
+
+    this._saveDraft();
+    this._syncElapsed();
+    this._render();
+    this._updateTimerDisplay();
+    return null;
   }
 
   /** En-tête collant : réduire, minuteur, chrono de la séance, terminer. */
@@ -852,7 +1175,7 @@ export default class SessionOverlay {
           ${setsHtml}
         </div>
         <button type="button" class="session-add-set" data-action="add-set" data-ex-idx="${exIdx}">
-          <i class="fa-solid fa-plus" aria-hidden="true"></i>${t('session.add_series')}
+          ${this._addSetHtml(ex)}
         </button>
       </div>`;
   }
@@ -862,30 +1185,41 @@ export default class SessionOverlay {
   // ---------------------------------------------------------------------------
 
   _buildSetsTable(ex, exIdx) {
+    // Colonnes de saisie selon la catégorie de l'exercice (set-fields.js)
+    const columns = setColumns(this._categoryOf(ex));
     const headerRow = `
       <div class="session-sets__header">
         <span class="session-sets__col-set">${t('session.col_set')}</span>
         <span class="session-sets__col-prev">${t('session.col_prev')}</span>
-        <span class="session-sets__col-kg">${t('session.col_kg')}</span>
-        <span class="session-sets__col-reps">${t('session.col_reps')}</span>
+        ${columns.map(col => `<span class="session-sets__col-field">${escapeHtml(col.label)}</span>`).join('')}
         <span class="session-sets__col-check"></span>
       </div>`;
 
-    const rows = ex.sets.map((set, si) => this._buildSetRow(set, si, exIdx, this._prevSetFor(ex, si), this._setNumber(ex, si))).join('');
+    const rows = ex.sets.map((set, si) => this._buildSetRow(set, si, exIdx, ex)).join('');
 
     return headerRow + rows;
   }
 
-  /** Numéro d'une série dans son bloc : les lignes de minuteur ne comptent pas. */
+  /**
+   * Numéro que porte (ou porterait, si elle était normale) une série. Comme
+   * dans Strong, seules les séries normales consomment un numéro : ni les
+   * lignes de minuteur, ni échauffement / dégressive / échec (1, D, 2, 3).
+   */
   _setNumber(ex, si) {
-    let n = 0;
-    for (let i = 0; i <= si; i++) {
-      if (ex.sets[i]?.type !== 'timer') n++;
+    let n = 1;
+    for (let i = 0; i < si; i++) {
+      if (ex.sets[i]?.type !== 'timer' && isNumberedSet(ex.sets[i])) n++;
     }
     return n;
   }
 
-  _buildSetRow(set, si, exIdx, prevSet, number = si + 1) {
+  /** Ce que la série affiche à la place du numéro : son numéro, ou la lettre de son type. */
+  _setLabel(ex, si) {
+    const set = ex.sets[si];
+    return isNumberedSet(set) ? String(this._setNumber(ex, si)) : setTypeAbbr(set.type);
+  }
+
+  _buildSetRow(set, si, exIdx, ex) {
     // Timer row — special layout, no weight/reps
     if (set.type === 'timer') {
       const doneClass = set.completed ? ' session-set-row--timer-done' : '';
@@ -900,7 +1234,9 @@ export default class SessionOverlay {
       </div>`;
     }
 
-    const typeLabel = set.type === 'warmup' ? 'W' : set.type === 'drop' ? 'D' : set.type === 'failure' ? 'F' : String(number);
+    const category  = this._categoryOf(ex);
+    const number    = this._setLabel(ex, si);
+    const typeLabel = number;
     const typeClass = set.type === 'warmup' ? 'type-warmup' : set.type === 'drop' ? 'type-drop' : set.type === 'failure' ? 'type-failure' : 'type-normal';
     // Réglage lockCompletedSets : série cochée → inputs en lecture seule.
     // Le bouton de type reste actif : son menu porte « Supprimer la série ».
@@ -911,9 +1247,37 @@ export default class SessionOverlay {
     const checkClass = set.completed ? ' session-set-row__check--checked' : '';
     const prBadge   = set.isPR ? this._prBadgeHtml() : '';
 
-    const prevText = (prevSet && (prevSet.weight > 0 || prevSet.reps > 0))
-      ? `${prevSet.weight > 0 ? formatNumber(prevSet.weight) + 'kg' : ''}${prevSet.weight > 0 && prevSet.reps > 0 ? '×' : ''}${prevSet.reps > 0 ? formatNumber(prevSet.reps) : ''}`
-      : '—';
+    // « Précédent » : la série de même rang de la dernière fois. Un appui la
+    // recopie dans les champs de la ligne.
+    const prevSet  = this._prevSetFor(ex, si);
+    const prevText = prevSet ? formatSet(prevSet, category, { compact: true }) : '';
+    const prevHtml = (prevText && !locked)
+      ? `<button type="button" class="session-set-row__prev session-set-row__prev--btn" data-action="copy-prev" data-ex-idx="${exIdx}" data-si="${si}"
+                  aria-label="${escapeHtml(t('session.copy_prev_aria', { n: number, v: prevText }))}">${escapeHtml(prevText)}</button>`
+      : `<span class="session-set-row__prev">${escapeHtml(prevText || '—')}</span>`;
+
+    // Champs de saisie : un par colonne de la catégorie. Un champ vide montre
+    // en gris la valeur fantôme (voir _ghostFor).
+    const ghost = this._ghostFor(ex, si);
+    const inputsHtml = setColumns(category).map((col) => {
+      const ghostText = ghost[col.field] > 0 ? this._ghostText(col.field, ghost[col.field]) : '';
+      const common = `class="session-set-row__input"
+            value="${escapeHtml(this._fieldText(col.field, set[col.field]))}"
+            placeholder="${escapeHtml(ghostText || '—')}"
+            aria-label="${escapeHtml(col.aria(number))}"
+            data-field="${col.field}" data-ex-idx="${exIdx}" data-si="${si}"${lockAttr}`;
+      // Durée : champ texte « mm:ss », les chiffres tapés se rangent par la droite
+      // Champs texte (et non type="number") : le séparateur décimal affiché est
+      // celui de la langue de l'appli, sans mélange virgule / point d'un rendu
+      // à l'autre, et les répétitions n'acceptent que des chiffres.
+      if (col.kind === 'duration') {
+        return `<input type="text" inputmode="numeric" autocomplete="off" maxlength="9" enterkeyhint="next" ${common}>`;
+      }
+      if (col.kind === 'integer') {
+        return `<input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="4" enterkeyhint="next" ${common}>`;
+      }
+      return `<input type="text" inputmode="decimal" autocomplete="off" maxlength="8" enterkeyhint="next" ${common}>`;
+    }).join('');
 
     return `
       <div class="set-row-wrap">
@@ -923,25 +1287,10 @@ export default class SessionOverlay {
         <div class="session-set-row${doneClass}" data-ex-idx="${exIdx}" data-si="${si}">
           <button type="button" class="session-set-row__type ${typeClass}" data-action="show-type-picker" data-ex-idx="${exIdx}" data-si="${si}"
                   aria-haspopup="menu" aria-label="${escapeHtml(t('session.set_menu_aria', { n: number }))}">
-            ${typeLabel}
+            ${escapeHtml(typeLabel)}
           </button>
-          <span class="session-set-row__prev">${prevText}</span>
-          <input
-            class="session-set-row__input"
-            type="number" min="0" step="0.5" inputmode="decimal"
-            value="${set.weight > 0 ? set.weight : ''}"
-            placeholder="—"
-            aria-label="${escapeHtml(t('session.weight_aria', { n: number }))}"
-            data-field="weight" data-ex-idx="${exIdx}" data-si="${si}"${lockAttr}
-          >
-          <input
-            class="session-set-row__input"
-            type="number" min="0" step="1" inputmode="numeric"
-            value="${set.reps > 0 ? set.reps : ''}"
-            placeholder="—"
-            aria-label="${escapeHtml(t('session.reps_aria', { n: number }))}"
-            data-field="reps" data-ex-idx="${exIdx}" data-si="${si}"${lockAttr}
-          >
+          ${prevHtml}
+          ${inputsHtml}
           <span class="session-set-row__end">
             ${prBadge}
             <button type="button" class="session-set-row__check${checkClass}" data-action="toggle-set" data-ex-idx="${exIdx}" data-si="${si}"
@@ -964,7 +1313,7 @@ export default class SessionOverlay {
     const ex = this._session.exercises[exIdx];
     setsEl.innerHTML = this._buildSetsTable(ex, exIdx);
     // Si le timer de repos est actif sur cet exercice, le réinsérer
-    if (this._restInterval && this._restEx === ex) {
+    if (this._restActive() && this._restEx === ex) {
       this._insertRestTimerBar();
     }
   }
@@ -985,13 +1334,26 @@ export default class SessionOverlay {
     const exIdx = parseInt(e.target.dataset.exIdx);
     const si    = parseInt(e.target.dataset.si);
 
-    // Weight / reps inputs (clampés à 0 : pas de valeurs négatives)
+    // Champs d'une série (poids, répétitions, durée, distance) : jamais négatifs
     if (field && !isNaN(exIdx) && !isNaN(si)) {
       const set = this._session.exercises[exIdx]?.sets[si];
-      if (!set) return;
-      const val = Math.max(0, parseFloat(e.target.value) || 0);
-      if (field === 'weight') set.weight = val;
-      if (field === 'reps')   set.reps   = val;
+      if (!set || !SET_FIELDS.includes(field)) return;
+      if (field === 'duration') {
+        // Les chiffres tapés se rangent par la droite : 2, 5, 3 → 2:53
+        const shown = typingClock(e.target.value);
+        if (e.target.value !== shown) e.target.value = shown;
+      } else {
+        // Répétitions : chiffres seuls ; poids / distance : un seul séparateur
+        const clean = field === 'reps'
+          ? e.target.value.replace(/\D/g, '')
+          : e.target.value.replace(/[^0-9.,]/g, '').replace(/([.,].*)[.,]/g, '$1');
+        if (clean !== e.target.value) e.target.value = clean;
+      }
+      const val = parseFieldValue(field, e.target.value);
+      if (val > 0 || field === 'weight' || field === 'reps') set[field] = val;
+      else delete set[field];
+      // Un poids saisi se propose (en gris) aux séries suivantes encore vides
+      this._syncGhosts(exIdx);
       // Série déjà cochée : son 1RM estimé vient de changer, un record peut
       // apparaître, disparaître ou passer à une autre série. Seuls les badges
       // sont retouchés (le champ en cours de saisie garde le focus).
@@ -1013,9 +1375,58 @@ export default class SessionOverlay {
     }
   }
 
+  /** Sortie d'un champ de durée : « 0:90 » tapé devient « 1:30 ». */
+  /** Champ de série suivant dans le même exercice (ou null). */
+  _nextSetInput(input) {
+    const block = input.closest('.session-sets');
+    if (!block) return null;
+    const all = [...block.querySelectorAll('.session-set-row__input:not([disabled])')];
+    return all[all.indexOf(input) + 1] ?? null;
+  }
+
+  /**
+   * Au focus d'un champ de série : le dernier champ de l'exercice annonce
+   * « OK » au clavier (sinon « Suivant » sautait sur la note de l'exercice
+   * suivant), et un champ déjà rempli est sélectionné pour être remplacé.
+   */
+  _onOverlayFocusIn(e) {
+    const input = e.target;
+    if (!input.classList?.contains('session-set-row__input')) return;
+    input.enterKeyHint = this._nextSetInput(input) ? 'next' : 'done';
+    if (input.value) {
+      requestAnimationFrame(() => {
+        if (document.activeElement === input) { try { input.select(); } catch { /* sans effet */ } }
+      });
+    }
+  }
+
+  /** Valeur d'un champ en texte, séparateur décimal de la langue active. */
+  _fieldText(field, value) {
+    const text = formatFieldValue(field, value);
+    if (field === 'duration' || !text.includes('.')) return text;
+    const sep = (1.5).toLocaleString(getLocale()).charAt(1) || '.';
+    return text.replace('.', sep);
+  }
+
+  _onOverlayFocusOut(e) {
+    const input = e.target;
+    if (!this._session || input?.dataset?.field !== 'duration') return;
+    const set = this._session.exercises[Number(input.dataset.exIdx)]?.sets[Number(input.dataset.si)];
+    if (!set) return;
+    const shown = formatFieldValue('duration', durationFromDigits(input.value));
+    if (input.value !== shown) input.value = shown;
+  }
+
   /** Entrée dans les champs de la fenêtre du minuteur = « Démarrer ». */
   _onOverlayKeydown(e) {
     if (e.key !== 'Enter') return;
+    if (e.target.classList?.contains('session-set-row__input')) {
+      e.preventDefault();
+      const next = this._nextSetInput(e.target);
+      if (next) next.focus();
+      else e.target.blur();
+      return;
+    }
     if (!e.target.closest?.('[data-role="timer-custom-form"]')) return;
     if (e.target.tagName !== 'INPUT' || e.target.type === 'checkbox') return;
     e.preventDefault();
@@ -1050,6 +1461,14 @@ export default class SessionOverlay {
 
       case 'toggle-set':
         if (!isNaN(exIdx) && !isNaN(si)) this._toggleSet(exIdx, si);
+        break;
+
+      case 'copy-prev':
+        if (!isNaN(exIdx) && !isNaN(si)) this._copyPrev(exIdx, si);
+        break;
+
+      case 'edit-session':
+        this._openSessionEdit();
         break;
 
       case 'show-type-picker':
@@ -1087,15 +1506,9 @@ export default class SessionOverlay {
       case 'add-set': {
         const sets = this._session.exercises[exIdx]?.sets;
         if (sets) {
-          // Valeurs reprises de la dernière vraie série (pas d'une ligne de minuteur)
-          const last = [...sets].reverse().find(s => s.type !== 'timer');
-          sets.push({
-            type:      'normal',
-            weight:    last ? last.weight : 0,
-            reps:      last ? last.reps   : 0,
-            completed: false,
-            isPR:      false,
-          });
+          // Série vide : ses champs montrent en gris les valeurs de la
+          // dernière fois ou de la série d'au-dessus, que la coche valide.
+          sets.push(this._emptySet());
           this._saveDraft();
           this._reRenderSetsSection(exIdx);
         }
@@ -1120,8 +1533,14 @@ export default class SessionOverlay {
         this._stopRestTimer();
         break;
 
-      case 'rest-add-time':
-        this._addRestTime(60);
+      case 'rest-adjust': {
+        const delta = parseInt(target.dataset.delta, 10);
+        if (!isNaN(delta)) this._addRestTime(delta);
+        break;
+      }
+
+      case 'rest-pause':
+        this._toggleRestPause();
         break;
 
       // Global timer modal controls
@@ -1191,8 +1610,12 @@ export default class SessionOverlay {
         const at = locate();
         if (!at) return;
         set.type = type;
+        // Un échauffement ne compte pas dans les records : une série cochée
+        // qui change de type peut en gagner ou en perdre un.
+        this._refreshRecords();
         this._saveDraft();
         this._reRenderSetsSection(at.eIdx);
+        this._syncRecordBadges();
       },
       onAddTimer: () => {
         const at = locate();
@@ -1258,6 +1681,8 @@ export default class SessionOverlay {
     const ex  = this._session.exercises[exIdx];
     const set = ex?.sets[si];
     if (!set || set.type === 'timer') return;
+    // Cocher sans rien saisir valide les valeurs affichées en gris
+    if (!set.completed) this._applyGhost(ex, si);
     set.completed = !set.completed;
 
     // Haptic + sound feedback on completion
@@ -1274,11 +1699,7 @@ export default class SessionOverlay {
     }
 
     if (set.completed) {
-      // Auto-start timer if the next row is a timer row (planned rest)
-      const nextSet = ex.sets[si + 1];
-      if (nextSet?.type === 'timer' && !nextSet.completed && !this._restInterval) {
-        this._startRestTimer(nextSet.duration ?? this._restDuration, exIdx, si + 1);
-      }
+      this._autoStartRest(ex, exIdx, si);
     } else {
       // Stop any running timer when a set is uncompleted
       this._stopRestTimer();
@@ -1293,11 +1714,13 @@ export default class SessionOverlay {
     );
     const rowEl = toggleBtn?.closest('.set-row-wrap') ?? toggleBtn?.closest('.session-set-row');
     if (rowEl) {
-      const newHtml = this._buildSetRow(set, si, exIdx, this._prevSetFor(ex, si), this._setNumber(ex, si));
+      const newHtml = this._buildSetRow(set, si, exIdx, ex);
       const temp = document.createElement('div');
       temp.innerHTML = newHtml;
       rowEl.replaceWith(temp.firstElementChild);
     }
+    // Les valeurs validées se proposent aux séries suivantes encore vides
+    this._syncGhosts(exIdx);
     // Les autres lignes ne sont pas redessinées : seuls leurs badges suivent
     this._syncRecordBadges();
   }
@@ -1314,6 +1737,8 @@ export default class SessionOverlay {
     // « Monter » / « Descendre » : chemin visible du réordonnancement, qui
     // n'existait que par un appui long sur le nom de l'exercice.
     const choices = [
+      // Durées de repos : réglées sur l'exercice lui-même, donc pas sans lui
+      this._getExercise(ex.exerciseId) && { value: 'rest', label: t('session.rest_settings'), icon: 'fa-regular fa-stopwatch' },
       { value: 'plates',  label: t('plates.title'),             icon: 'fa-solid fa-calculator' },
       exIdx > 0         && { value: 'up',   label: t('session.move_up'),   icon: 'fa-solid fa-arrow-down session-icon-flip' },
       exIdx < count - 1 && { value: 'down', label: t('session.move_down'), icon: 'fa-solid fa-arrow-down' },
@@ -1328,6 +1753,7 @@ export default class SessionOverlay {
     if (!choice || idx === -1) return;
 
     switch (choice) {
+      case 'rest':    this._openRestSettings(ex);     break;
       case 'plates':  this._openPlateCalc(idx);       break;
       case 'up':      this._moveExercise(idx, -1);    break;
       case 'down':    this._moveExercise(idx, 1);     break;
@@ -1357,8 +1783,23 @@ export default class SessionOverlay {
     this._render();
   }
 
-  /** Retire un exercice de la séance (menu ou bandeau « exercice introuvable »). */
-  _removeExercise(ex) {
+  /**
+   * Retire un exercice de la séance (menu ou bandeau « exercice introuvable »).
+   * Des séries déjà cochées seraient perdues : on le demande d'abord.
+   */
+  async _removeExercise(ex) {
+    if (!this._session?.exercises.includes(ex)) return;
+    const done = ex.sets.filter(s => s.completed && s.type !== 'timer').length;
+    if (done > 0) {
+      const ok = await confirmDialog({
+        title: t('session.remove_exercise_title', { name: this._exerciseLabel(ex) }),
+        message: tn('session.remove_exercise_message', done),
+        confirmLabel: t('session.remove_exercise'),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    // La séance a pu bouger pendant la question
     const idx = this._session ? this._session.exercises.indexOf(ex) : -1;
     if (idx === -1) return;
     this._session.exercises.splice(idx, 1);
@@ -1437,6 +1878,7 @@ export default class SessionOverlay {
     };
 
     const plateClass = (w) => `plate--${String(w).replace('.', '-')}`;
+    const unitKg = escapeHtml(t('set.unit_kg'));
 
     const paletteHtml = PLATE_SET.map(w => `
       <button type="button" class="plate-calc__plate ${plateClass(w)}" data-action="plate-add" data-w="${w}"
@@ -1444,7 +1886,7 @@ export default class SessionOverlay {
 
     const barsHtml = BAR_OPTIONS.map(w => `
       <button type="button" class="plate-calc__bar${w === barWeight ? ' plate-calc__bar--active' : ''}"
-              data-action="plate-bar" data-bar="${w}" aria-pressed="${w === barWeight}">${formatNumber(w)} kg</button>`).join('');
+              data-action="plate-bar" data-bar="${w}" aria-pressed="${w === barWeight}">${formatNumber(w)} ${unitKg}</button>`).join('');
 
     // Vue latérale de la barre : manche + épaulement + disques (un rectangle
     // vertical par disque, du plus lourd au plus léger, comme en vrai).
@@ -1457,7 +1899,7 @@ export default class SessionOverlay {
                 aria-label="${escapeHtml(t('plates.remove_aria', { w: formatNumber(w) }))}">${formatNumber(w)}</button>`).join('');
       return `
         <div class="barbell">
-          <span class="barbell__bar-end">${formatNumber(barWeight)} kg</span>
+          <span class="barbell__bar-end">${formatNumber(barWeight)} ${unitKg}</span>
           <span class="barbell__collar"></span>
           <div class="barbell__plates">${platesHtml}</div>
         </div>`;
@@ -1467,7 +1909,7 @@ export default class SessionOverlay {
       const stackEl = document.getElementById('plate-calc-stack');
       const totalEl = document.getElementById('plate-calc-total');
       if (stackEl) stackEl.innerHTML = barbellHtml();
-      if (totalEl) totalEl.textContent = `${formatNumber(totalKg())} kg`;
+      if (totalEl) totalEl.textContent = `${formatNumber(totalKg())} ${unitKg}`;
     };
 
     const { el } = openModal(`
@@ -1573,18 +2015,46 @@ export default class SessionOverlay {
           this._replaceExercise(replaceEx, exercise);
           return;
         }
-        this._session.exercises.push({
+        const block = {
           exerciseId: exercise.id,
           exerciseName: exercise.name,
-          sets: [{ type: 'normal', weight: 0, reps: 0, completed: false, isPR: false }],
+          sets: [this._emptySet()],
           note: '',
-        });
+        };
+        this._session.exercises.push(block);
         this._saveDraft();
         this._render(); // Full re-render to include new exercise
         document.getElementById(`session-ex-${this._session.exercises.length - 1}`)
           ?.scrollIntoView({ block: 'nearest' });
+        this._recreateFromPrev(block);
       },
     });
+  }
+
+  /**
+   * Exercice ajouté en cours de séance : on recrée les séries de sa dernière
+   * exécution (leur nombre et leur type), vides — leurs valeurs s'affichent en
+   * gris et se valident d'une coche, comme dans Strong. Les lignes de minuteur
+   * ne sont pas recréées : le repos part tout seul à la coche (repos par
+   * exercice). Sans historique, le bloc garde sa série vide.
+   */
+  async _recreateFromPrev(block) {
+    let sessions;
+    try {
+      sessions = await dbGetAllSessions();
+    } catch { return; /* pas d'historique lisible : le bloc reste tel quel */ }
+    if (!this._session?.exercises.includes(block)) return;
+
+    this._computePrevSets(sessions, this._session.routineId, this._settings?.previousSets || 'same_routine');
+    const prev = this._prevSets[block.exerciseId] || [];
+    // Seulement si l'on n'a encore rien fait du bloc pendant la lecture
+    const untouched = block.sets.length === 1 && !block.sets[0].completed
+      && SET_FIELDS.every(field => !(fieldValue(block.sets[0], field) > 0));
+    if (prev.length > 0 && untouched) {
+      block.sets = prev.map(p => this._emptySet(p.type));
+      this._saveDraft();
+    }
+    this._reRenderSetsSection(this._session.exercises.indexOf(block));
   }
 
   /**
@@ -1622,34 +2092,20 @@ export default class SessionOverlay {
   // Cancel confirmation
   // ---------------------------------------------------------------------------
 
-  _confirmCancel() {
-    openModal(`
-      <div class="action-sheet">
-        <div class="action-sheet__title">${t('session.cancel_confirm')}</div>
-        <p style="padding:var(--space-3) var(--space-4);color:var(--text-secondary);font-size:var(--text-sm);">
-          ${t('session.cancel_confirm_sub')}
-        </p>
-        <div class="action-sheet__item action-sheet__item--danger" data-action="confirm-cancel">
-          <i class="fa-solid fa-stop"></i>
-          ${t('session.cancel')}
-        </div>
-        <div class="action-sheet__item" data-action="close-sheet">
-          <i class="fa-solid fa-arrow-left"></i>
-          ${t('action.back')}
-        </div>
-      </div>`, {
-      // Backdrop → fermeture (dismissible par défaut)
-      onClick: (e) => {
-        const target = e.target.closest('[data-action]');
-        if (!target) return;
-        if (target.dataset.action === 'confirm-cancel') {
-          closeModal();
-          this._cancelSession();
-        } else if (target.dataset.action === 'close-sheet') {
-          closeModal();
-        }
-      },
+  /**
+   * « Annuler l'entraînement » : dialogue de l'appli (vrais boutons, focus,
+   * Échap, « retour »), à la place de l'ancienne feuille faite de `div`.
+   */
+  async _confirmCancel() {
+    const session = this._session;
+    const ok = await confirmDialog({
+      title: t('session.cancel_confirm'),
+      message: t('session.cancel_confirm_sub'),
+      confirmLabel: t('session.cancel_confirm_yes'),
+      cancelLabel: t('session.finish_resume'),
+      danger: true,
     });
+    if (ok && this._session === session) this._cancelSession();
   }
 
   _cancelSession() {
@@ -1780,17 +2236,25 @@ export default class SessionOverlay {
         sets = this._withoutIncomplete(sets);
         if (sets.length === 0) continue; // bloc dont rien n'a été fait
       }
-      exercises.push({
+      const category = this._categoryOf(ex);
+      const block = {
         exerciseId:   ex.exerciseId,
         exerciseName: this._getExercise(ex.exerciseId)?.name ?? ex.exerciseName ?? '?',
         sets,
         note:         ex.note || '',
-        bestSet:      computeBestSet(sets),
-      });
+        bestSet:      computeBestSet(sets, category),
+      };
+      // Catégorie recopiée, comme le nom : si l'exercice est supprimé un
+      // jour, ses séries restent lisibles et notées avec la bonne règle.
+      if (category) block.category = category;
+      exercises.push(block);
     }
 
+    // `startStructure` ne sert qu'à la séance en cours (proposition de mise à
+    // jour de la routine) : il ne va pas dans l'historique.
+    const { startStructure: _unused, ...kept } = session;
     const record = {
-      ...session,
+      ...kept,
       endTime,
       duration:    Math.floor((endTime - session.startTime) / 1000),
       totalVolume: 0,
@@ -1799,7 +2263,7 @@ export default class SessionOverlay {
       createdAt:   Date.now(),
     };
     // deriveSession renvoie null si l'enregistrement est déjà juste
-    return deriveSession(record, new Map(this._bestBefore)) ?? record;
+    return deriveSession(record, new Map(this._bestBefore), this._categories()) ?? record;
   }
 
   /**
@@ -1875,6 +2339,10 @@ export default class SessionOverlay {
       this._saving = false;
     }
 
+    // Routine à mettre à jour, ou séance libre à enregistrer comme routine :
+    // proposé dans le résumé, sans étape de plus (null s'il n'y a rien à proposer).
+    const proposal = await this._routineProposal(session, record);
+
     // La séance est en base : on peut tout arrêter et effacer le brouillon.
     this._stopTimer();
     this._stopRestTimerImmediate();
@@ -1888,25 +2356,139 @@ export default class SessionOverlay {
     this._bar.classList.add('hidden');
 
     // Résumé par-dessus l'écran de séance, qui se referme avec lui
-    this._showSummary(record);
+    this._showSummary(record, proposal);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Fin de séance : routine à mettre à jour, ou à créer
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Que proposer pour la routine à la fin de la séance ?
+   *  - séance issue d'une routine dont la STRUCTURE a été modifiée pendant la
+   *    séance (exercices ajoutés, retirés, réordonnés, nombre de séries) et
+   *    diffère de la routine enregistrée : la mettre à jour ;
+   *  - séance sans routine (libre, ou routine supprimée depuis) : l'enregistrer
+   *    comme routine ;
+   *  - sinon rien.
+   * On compare la séance telle qu'elle a été menée (`session`), avant le
+   * retrait éventuel des séries non cochées : une série sautée aujourd'hui
+   * n'est pas une série retirée de la routine.
+   *
+   * @returns {Promise<{kind: 'update'|'create', routine?: object, blocks: object[]}|null>}
+   */
+  async _routineProposal(session, record) {
+    try {
+      const routines = await dbGetAllRoutines();
+      const routine  = session.routineId ? routines.find(r => r.id === session.routineId) : null;
+      if (!routine) {
+        return record.exercises.length > 0 ? { kind: 'create', blocks: record.exercises } : null;
+      }
+      const now = structureOf(session.exercises);
+      const changedHere = session.startStructure === undefined || session.startStructure !== now;
+      if (!changedHere || structureOf(routine.exercises) === now || session.exercises.length === 0) return null;
+      // Copie : la séance en cours est abandonnée juste après
+      return { kind: 'update', routine, blocks: JSON.parse(JSON.stringify(session.exercises)) };
+    } catch {
+      return null; // routines illisibles : on ne propose rien
+    }
+  }
+
+  /**
+   * Blocs d'une routine d'après ceux d'une séance : même ordre d'exercices,
+   * mêmes séries (type) et mêmes lignes de minuteur. Les valeurs cibles et la
+   * note d'un bloc déjà présent dans la routine sont conservées, série par
+   * série ; une série nouvelle n'a pas de cible (ses valeurs viendront, en
+   * gris, de la dernière séance).
+   */
+  _routineBlocksFrom(blocks, routine) {
+    const taken = new Set();
+    const old   = Array.isArray(routine?.exercises) ? routine.exercises : [];
+    return blocks.map((block) => {
+      const at  = old.findIndex((b, i) => !taken.has(i) && b.exerciseId === block.exerciseId);
+      const src = at === -1 ? null : old[at];
+      if (src) taken.add(at);
+      const targets = (src?.sets || []).filter(s => s.type !== 'timer');
+      let n = 0;
+      const sets = (block.sets || []).map((set) => {
+        if (set.type === 'timer') {
+          const timer = { type: 'timer', weight: 0, reps: 0 };
+          if (set.duration > 0) timer.duration = set.duration;
+          return timer;
+        }
+        const target = targets[n++];
+        return { type: set.type || 'normal', weight: target?.weight || 0, reps: target?.reps || 0 };
+      });
+      return { ...(src || {}), exerciseId: block.exerciseId, sets, note: src?.note ?? '' };
+    });
+  }
+
+  /**
+   * Applique la proposition du résumé. Tout est relu et écrit dans une
+   * transaction : la routine a pu être modifiée ailleurs entre-temps.
+   * Une routine créée devient celle de la séance enregistrée, pour que sa
+   * prochaine exécution retrouve ces séries dans « précédent ».
+   * @returns {Promise<void>} rejetée si l'écriture n'aboutit pas
+   */
+  _applyRoutineProposal(proposal, record) {
+    const now = Date.now();
+    if (proposal.kind === 'update') {
+      return dbTransaction(['routines'], 'readwrite', (tx) => {
+        const store = tx.objectStore('routines');
+        const req = store.get(proposal.routine.id);
+        req.onsuccess = () => {
+          const fresh = req.result ?? proposal.routine;
+          store.put({ ...fresh, exercises: this._routineBlocksFrom(proposal.blocks, fresh), updatedAt: now });
+        };
+      });
+    }
+    const routine = {
+      id: uid(),
+      name: record.name,
+      exercises: this._routineBlocksFrom(proposal.blocks, null),
+      createdAt: now,
+      updatedAt: now,
+      lastUsedAt: record.endTime,
+    };
+    return dbTransaction(['routines', 'sessions'], 'readwrite', (tx) => {
+      tx.objectStore('routines').put(routine);
+      const store = tx.objectStore('sessions');
+      const req = store.get(record.id);
+      req.onsuccess = () => {
+        if (req.result) store.put({ ...req.result, routineId: routine.id });
+      };
+    });
   }
 
   // ---------------------------------------------------------------------------
   // Session summary
   // ---------------------------------------------------------------------------
 
-  _showSummary(session) {
+  _showSummary(session, proposal = null) {
     const durationStr = formatDuration(session.duration);
-    const volumeStr   = `${formatNumber(session.totalVolume)} kg`;
+    const volumeStr   = `${formatNumber(session.totalVolume)} ${t('set.unit_kg')}`;
+
+    // Routine : mise à jour ou création proposée d'un bouton, dans le résumé
+    const proposalHtml = !proposal ? '' : `
+        <div class="session-summary__routine" data-role="routine-proposal">
+          <p class="session-summary__routine-text">${escapeHtml(proposal.kind === 'update'
+            ? t('session.routine_changed', { name: proposal.routine.name })
+            : t('session.routine_save_hint'))}</p>
+          <button type="button" class="session-summary__routine-btn" data-action="routine-apply">
+            ${escapeHtml(t(proposal.kind === 'update' ? 'session.routine_update' : 'session.routine_save'))}
+          </button>
+        </div>`;
 
     const exerciseRows = session.exercises
       .filter(ex => hasCompletedSet(ex.sets))
       .map(ex => {
         const color   = colorForId(ex.exerciseId);
         const initial = ex.exerciseName.trim().charAt(0).toUpperCase();
-        const best    = ex.bestSet
-          ? `${t('session.best_set')} : ${formatNumber(ex.bestSet.weight)} kg × ${formatNumber(ex.bestSet.reps)}`
-          : t('session.no_sets');
+        // Meilleure série dans la forme de la catégorie (durée, distance…)
+        const bestText = ex.bestSet ? formatSet(ex.bestSet, ex.category) : '';
+        const best     = bestText
+          ? `${t('session.best_set')} : ${bestText}`
+          : tn('session.sets_done', ex.sets.filter(s => s.completed && s.type !== 'timer').length);
         return `
           <div class="session-summary__ex-item">
             <div class="session-summary__ex-icon" style="background:${color}22;color:${color};">${escapeHtml(initial)}</div>
@@ -1940,6 +2522,7 @@ export default class SessionOverlay {
         <div class="session-summary__exercises">
           ${exerciseRows || `<p class="session-summary__empty">${t('session.no_sets')}</p>`}
         </div>
+        ${proposalHtml}
         <div class="session-summary__footer">
           <button type="button" class="session-summary__close-btn" data-action="close-summary">
             ${t('action.done')}
@@ -1959,7 +2542,27 @@ export default class SessionOverlay {
         document.dispatchEvent(new CustomEvent('session-complete', { bubbles: true }));
       },
       onClick: (e) => {
-        if (e.target.closest('[data-action="close-summary"]')) closeModal();
+        if (e.target.closest('[data-action="close-summary"]')) {
+          closeModal();
+          return;
+        }
+        const applyBtn = e.target.closest('[data-action="routine-apply"]');
+        if (applyBtn && proposal && !applyBtn.disabled) {
+          applyBtn.disabled = true; // un seul envoi
+          const box = applyBtn.closest('[data-role="routine-proposal"]');
+          this._applyRoutineProposal(proposal, session).then(() => {
+            // Le résultat prend la place de la proposition, dans le résumé
+            if (box?.isConnected) {
+              box.innerHTML = `<p class="session-summary__routine-text session-summary__routine-text--done" role="status">
+                <i class="fa-solid fa-check" aria-hidden="true"></i>
+                ${escapeHtml(t(proposal.kind === 'update' ? 'session.routine_updated' : 'session.routine_saved'))}</p>`;
+            }
+          }).catch((err) => {
+            console.error('[Session] Routine non enregistrée :', err);
+            applyBtn.disabled = false;
+            showToast(t('session.routine_error'), 'error');
+          });
+        }
       },
     });
   }
@@ -2366,18 +2969,57 @@ export default class SessionOverlay {
   _nativeSchedule(id, endsAt) {
     const ln = this._nativeNotifs();
     if (!ln || !(endsAt > Date.now())) return;
-    ln.cancel({ notifications: [{ id }] })
-      .catch(() => {})
-      .then(() => ln.schedule({
-        notifications: [{
-          id,
-          title: t('session.rest_done_title'),
-          body: t('session.rest_done_body'),
-          schedule: { at: new Date(endsAt), allowWhileIdle: true },
-        }],
-      }))
+    // On attend la réponse à la demande de permission (sinon le tout premier
+    // minuteur était programmé avant l'accord et rejeté en silence), puis on
+    // ne demande une alarme exacte que si Android l'autorise déjà : sinon le
+    // plugin ouvre l'écran système « Alarmes et rappels » à chaque minuteur,
+    // et depuis l'arrière-plan cette ouverture est bloquée et plus rien n'est
+    // programmé. L'APK déclare USE_EXACT_ALARM (accordée d'office aux applis
+    // de minuteur) : l'alarme exacte est le cas normal.
+    this._ensureNotifyPermission()
+      .then((exact) => ln.cancel({ notifications: [{ id }] })
+        .catch(() => {})
+        .then(() => {
+          // Échéance passée ou minuteur arrêté pendant l'attente : rien à faire
+          if (!(endsAt > Date.now()) || !this._nativeTimerActive(id, endsAt)) return;
+          return ln.schedule({
+            notifications: [{
+              id,
+              title: t('session.rest_done_title'),
+              body: t('session.rest_done_body'),
+              schedule: { at: new Date(endsAt), allowWhileIdle: true },
+              isExactNotification: exact,
+            }],
+          });
+        }))
       .catch(() => { /* permission refusée : bip/vibration restent */ });
     this._nativeChronoShow(id, endsAt);
+  }
+
+  /** Le minuteur `id` vise-t-il toujours l'échéance `endsAt` ? */
+  _nativeTimerActive(id, endsAt) {
+    return id === NATIVE_NOTIF_REST
+      ? this._restEndsAt === endsAt
+      : this._globalEndsAt === endsAt;
+  }
+
+  /**
+   * Demande (une seule fois) la permission de notifier puis vérifie
+   * l'autorisation d'alarme exacte. Résout `true` si une alarme exacte peut
+   * être programmée sans ouvrir les réglages système.
+   * @returns {Promise<boolean>}
+   */
+  _ensureNotifyPermission() {
+    const ln = this._nativeNotifs();
+    if (!ln) return Promise.resolve(false);
+    if (!this._notifyPermissionPromise) {
+      this._notifyPermissionPromise = ln.requestPermissions()
+        .catch(() => null)
+        .then(() => ln.checkExactNotificationSetting?.())
+        .then((res) => res?.exact_alarm === 'granted')
+        .catch(() => false);
+    }
+    return this._notifyPermissionPromise;
   }
 
   /** Annule une notification système programmée (skip, stop, annulation). */
@@ -2464,9 +3106,8 @@ export default class SessionOverlay {
 
   /** Demande la permission de notifier au premier lancement d'un minuteur. */
   _requestNotifyPermission() {
-    const ln = this._nativeNotifs();
-    if (ln) {
-      ln.requestPermissions().catch(() => {});
+    if (this._nativeNotifs()) {
+      this._ensureNotifyPermission();
       return;
     }
     if ('Notification' in window && Notification.permission === 'default') {
@@ -2693,16 +3334,184 @@ export default class SessionOverlay {
   }
 
   // ---------------------------------------------------------------------------
+  // Repos automatique par exercice
+  // ---------------------------------------------------------------------------
+
+  /** Un repos est-il à l'écran : en cours de décompte, ou en pause ? */
+  _restActive() {
+    return !!this._restInterval || this._restPaused;
+  }
+
+  /**
+   * Durée de repos (secondes) après une série, selon son type : celle réglée
+   * sur l'exercice (`exercise.rest.{work,warmup,drop}`, 0 = aucun repos), à
+   * défaut le repos par défaut du profil pour une série de travail (normale ou
+   * à l'échec) et aucun repos après un échauffement ou une dégressive — les
+   * valeurs par défaut de Strong.
+   */
+  _restSecondsFor(ex, set) {
+    const kind = set?.type === 'warmup' ? 'warmup' : set?.type === 'drop' ? 'drop' : 'work';
+    const own  = this._getExercise(ex.exerciseId)?.rest?.[kind];
+    if (Number.isFinite(own) && own >= 0) return Math.round(own);
+    return kind === 'work' ? this._restDuration : 0;
+  }
+
+  /** Le repos part-il tout seul à la coche ? (settings.restTimer.autoStart, vrai par défaut) */
+  _restAutoStart() {
+    return this._settings.restTimer?.autoStart !== false;
+  }
+
+  /** « (1:30) » après « Ajouter une série » : le repos qui suivra chaque série de travail. */
+  _addSetRestHint(ex) {
+    if (!this._restAutoStart()) return '';
+    const secs = this._restSecondsFor(ex, { type: 'normal' });
+    return secs > 0 ? ` (${this._formatRestTime(secs)})` : '';
+  }
+
+  /**
+   * Une série vient d'être cochée : lance son repos, sauf si le démarrage
+   * automatique est coupé dans les réglages.
+   *  - une ligne de minuteur suit (posée à la main ou venue de la routine) :
+   *    c'est elle qui fixe la durée, et elle devient la barre de repos ;
+   *  - sinon, repos de l'exercice selon le type de la série (_restSecondsFor),
+   *    affiché sous la série.
+   * Un repos déjà en cours est remplacé : la série que l'on vient de finir décide.
+   */
+  _autoStartRest(ex, exIdx, si) {
+    if (!this._restAutoStart()) return;
+    const next = ex.sets[si + 1];
+    if (next?.type === 'timer') {
+      if (!next.completed) this._startRestTimer(next.duration ?? this._restDuration, exIdx, si + 1);
+      return;
+    }
+    const seconds = this._restSecondsFor(ex, ex.sets[si]);
+    if (seconds > 0) this._startRestTimer(seconds, exIdx, null, ex.sets[si]);
+    // Pas de repos après cette série (dégressive, échauffement…) : celui de
+    // la série d'avant n'a plus lieu d'être.
+    else if (this._restActive()) this._stopRestTimer();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Durées de repos d'un exercice (menu de l'exercice)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Fenêtre « Minuteurs de repos » : trois durées (série de travail,
+   * échauffement, dégressive) enregistrées sur l'exercice. Champ vide = valeur
+   * par défaut ; 0 = aucun repos.
+   */
+  _openRestSettings(ex) {
+    const exercise = this._getExercise(ex.exerciseId);
+    if (!exercise) return;
+    const own = exercise.rest || {};
+
+    const rowsHtml = REST_KINDS.map((kind) => {
+      const value = Number.isFinite(own[kind]) && own[kind] >= 0 ? this._formatRestTime(Math.round(own[kind])) : '';
+      const fallback = kind === 'work' ? this._formatRestTime(this._restDuration) : t('session.rest_none');
+      return `
+        <label class="session-edit__field session-edit__field--inline">
+          <span class="session-edit__label">${escapeHtml(t(`session.rest_kind_${kind}`))}</span>
+          <input class="session-edit__input session-edit__input--time" type="text" inputmode="numeric" autocomplete="off"
+                 maxlength="6" data-rest-kind="${kind}" value="${value}" placeholder="${escapeHtml(fallback)}">
+        </label>`;
+    }).join('');
+
+    const { el } = openModal(`
+      <div class="modal session-edit" role="dialog" aria-modal="true" aria-labelledby="rest-settings-title">
+        <div class="modal__handle"></div>
+        <h2 class="session-edit__title" id="rest-settings-title">${escapeHtml(t('session.rest_settings'))}</h2>
+        <p class="session-edit__hint">${escapeHtml(t('session.rest_settings_hint', { name: exercise.name }))}</p>
+        ${rowsHtml}
+        <p class="session-edit__error" id="rest-settings-error" role="alert" hidden></p>
+        <div class="session-edit__actions">
+          <button type="button" class="session-edit__btn session-edit__btn--cancel" data-action="rest-settings-cancel">${escapeHtml(t('action.cancel'))}</button>
+          <button type="button" class="session-edit__btn session-edit__btn--save" data-action="rest-settings-save">${escapeHtml(t('action.save'))}</button>
+        </div>
+      </div>`, {
+      // Saisie façon minuteur : les chiffres se rangent par la droite (1, 3, 0 → 1:30)
+      onInput: (e) => {
+        if (!e.target.dataset?.restKind) return;
+        const digits = e.target.value.replace(/\D/g, '');
+        e.target.value = /^0+$/.test(digits) ? '0' : typingClock(digits);
+      },
+      onClick: (e) => {
+        const action = e.target.closest('[data-action]')?.dataset.action;
+        if (action === 'rest-settings-cancel') {
+          closeModal();
+          return;
+        }
+        if (action !== 'rest-settings-save') return;
+        const rest = {};
+        for (const input of el.querySelectorAll('[data-rest-kind]')) {
+          const text = input.value.trim();
+          if (text === '') continue; // valeur par défaut
+          const seconds = durationFromDigits(text);
+          if (seconds > TIMER_MAX_SECONDS) {
+            const errorEl = el.querySelector('#rest-settings-error');
+            errorEl.textContent = t('session.rest_settings_invalid', { max: Math.round(TIMER_MAX_SECONDS / 60) });
+            errorEl.hidden = false;
+            input.focus();
+            return;
+          }
+          rest[input.dataset.restKind] = seconds;
+        }
+        closeModal();
+        this._saveExerciseRest(exercise.id, rest);
+      },
+    });
+  }
+
+  /**
+   * Enregistre `exercise.rest` (ou le retire s'il est vide). L'exercice est
+   * relu dans la transaction : seul ce champ est touché, quoi qui ait été
+   * modifié ailleurs depuis le début de la séance.
+   */
+  async _saveExerciseRest(exerciseId, rest) {
+    const apply = (exercise) => {
+      const next = { ...exercise };
+      if (Object.keys(rest).length > 0) next.rest = rest;
+      else delete next.rest;
+      return next;
+    };
+    try {
+      await dbTransaction(['exercises'], 'readwrite', (tx) => {
+        const store = tx.objectStore('exercises');
+        const req = store.get(exerciseId);
+        req.onsuccess = () => {
+          if (req.result) store.put(apply(req.result));
+        };
+      });
+    } catch (err) {
+      console.error('[Session] Durées de repos non enregistrées :', err);
+      showToast(t('session.rest_settings_error'), 'error');
+      return;
+    }
+    // Copie en mémoire, puis l'écran (le bouton « Ajouter une série » annonce le repos)
+    this._exercises = this._exercises.map(ex => (ex.id === exerciseId ? apply(ex) : ex));
+    if (this._session) this._render();
+    showToast(t('session.rest_settings_saved'), 'success');
+  }
+
+  // ---------------------------------------------------------------------------
   // Rest timer — barre inline dans le bloc exercice
   // ---------------------------------------------------------------------------
 
-  _startRestTimer(seconds, exIdx, si = null) {
+  /**
+   * Lance le repos.
+   * @param {number} seconds
+   * @param {number} exIdx - bloc d'exercice concerné
+   * @param {number|null} [si] - index de la ligne de minuteur qui devient la barre
+   * @param {object|null} [anchor] - sans ligne de minuteur : la série cochée
+   *   sous laquelle la barre se place (repos automatique)
+   */
+  _startRestTimer(seconds, exIdx, si = null, anchor = null) {
     this._requestNotifyPermission();
     this._stopRestTimerImmediate();
     // Références d'objets (pas d'index bruts) : insensibles aux splice /
     // réordonnancements survenant pendant le repos.
     this._restEx  = (exIdx != null && this._session) ? (this._session.exercises[exIdx] ?? null) : null;
     this._restSet = (si !== null && this._restEx)    ? (this._restEx.sets[si] ?? null)          : null;
+    this._restAnchor = this._restEx ? anchor : null;
     this._restTotal     = seconds;
     this._restEndsAt    = Date.now() + seconds * 1000;
     this._restRemaining = seconds;
@@ -2712,17 +3521,38 @@ export default class SessionOverlay {
     this._insertRestTimerBar();
   }
 
+  /** Pas (secondes) des boutons − / + de la barre de repos. */
+  _restStep() {
+    const step = Math.round(Number(this._settings.restTimer?.stepSeconds));
+    return step > 0 ? step : REST_STEP_DEFAULT;
+  }
+
   /**
-   * Allonge le repos (bouton +1:00 de la barre ou de la notification).
-   * @param {number} seconds à ajouter
+   * Allonge ou raccourcit le repos (boutons − / + de la barre, « + 1:00 » de
+   * la notification). Le repos ne descend pas sous une seconde.
+   * @param {number} seconds à ajouter (négatif : à retirer)
    */
   _addRestTime(seconds) {
+    // En pause : seul le temps restant bouge, il n'y a pas d'échéance.
+    if (this._restPaused) {
+      this._restRemaining = Math.max(1, this._restRemaining + seconds);
+      this._restTotal     = Math.max(this._restTotal, this._restRemaining);
+      this._saveTimers();
+      this._updateRestTimerDisplay();
+      this._updateBarCountdown();
+      return;
+    }
+    // Repos terminé (barre verte) : on peut le rallonger, pas le raccourcir.
+    if (!this._restInterval && seconds <= 0) return;
     clearTimeout(this._restDoneTimeout);
     this._restDoneTimeout = null;
     // Base timestamp : fin en cours si le timer tourne, sinon maintenant
-    this._restEndsAt    = (this._restInterval ? this._restEndsAt : Date.now()) + seconds * 1000;
-    this._restRemaining = Math.max(0, Math.ceil((this._restEndsAt - Date.now()) / 1000));
-    this._restTotal     = Math.max(this._restTotal, this._restRemaining);
+    const base = this._restInterval ? this._restEndsAt : Date.now();
+    this._restEndsAt    = Math.max(Date.now() + 1000, base + seconds * 1000);
+    this._restRemaining = Math.max(1, Math.ceil((this._restEndsAt - Date.now()) / 1000));
+    // La durée totale suit l'ajout : le temps écoulé reste le même, la barre
+    // de progression (écran et notification) ne recule pas.
+    this._restTotal     = Math.max(this._restTotal + seconds, this._restRemaining);
     if (!this._restInterval) {
       const el = document.getElementById('session-rest-timer');
       if (el) el.classList.remove('session-rest-bar--done');
@@ -2731,6 +3561,33 @@ export default class SessionOverlay {
     this._nativeSchedule(NATIVE_NOTIF_REST, this._restEndsAt);
     this._saveTimers();
     this._updateRestTimerDisplay();
+  }
+
+  /**
+   * Pause / reprise du repos (bouton de la barre). En pause, il n'y a plus
+   * d'échéance : la notification programmée et le décompte dessiné par le
+   * système sont annulés ; la reprise les reprogramme pour la nouvelle
+   * échéance (maintenant + temps restant).
+   */
+  _toggleRestPause() {
+    if (this._restPaused) {
+      this._restPaused    = false;
+      this._restEndsAt    = Date.now() + this._restRemaining * 1000;
+      this._restInterval  = setInterval(() => this._tickRestTimer(), 1000);
+      this._nativeSchedule(NATIVE_NOTIF_REST, this._restEndsAt);
+    } else if (this._restInterval) {
+      this._restRemaining = Math.max(1, Math.ceil((this._restEndsAt - Date.now()) / 1000));
+      clearInterval(this._restInterval);
+      this._restInterval  = null;
+      this._restPaused    = true;
+      this._restEndsAt    = 0;
+      this._nativeCancel(NATIVE_NOTIF_REST);
+    } else {
+      return; // repos terminé ou absent : rien à mettre en pause
+    }
+    this._saveTimers();
+    this._insertRestTimerBar();
+    this._updateBarCountdown();
   }
 
   /**
@@ -2746,7 +3603,7 @@ export default class SessionOverlay {
       : Date.now() + this._globalRemaining * 1000;
     this._globalEndsAt    = Math.max(Date.now() + 1000, base + delta * 1000);
     this._globalRemaining = Math.max(1, Math.ceil((this._globalEndsAt - Date.now()) / 1000));
-    this._globalTotal     = Math.max(this._globalTotal, this._globalRemaining);
+    this._globalTotal     = Math.max(this._globalTotal + delta, this._globalRemaining);
     if (!this._globalInterval) {
       document.getElementById('session-timer-modal')?.classList.remove('timer-modal--done');
       this._globalInterval = setInterval(() => this._tickGlobalTimer(), 1000);
@@ -2783,6 +3640,8 @@ export default class SessionOverlay {
     this._restEndsAt    = 0;
     this._restEx        = null;
     this._restSet       = null;
+    this._restAnchor    = null;
+    this._restPaused    = false;
     this._saveTimers();
     document.getElementById('session-rest-timer')?.remove();
     if (exIdx !== -1) this._reRenderSetsSection(exIdx);
@@ -2802,6 +3661,8 @@ export default class SessionOverlay {
     this._restEndsAt    = 0;
     this._restEx        = null;
     this._restSet       = null;
+    this._restAnchor    = null;
+    this._restPaused    = false;
     this._saveTimers();
     document.getElementById('session-rest-timer')?.remove();
   }
@@ -2836,6 +3697,7 @@ export default class SessionOverlay {
         const { exIdx } = this._restIndices();
         this._restEx        = null;
         this._restSet       = null;
+        this._restAnchor    = null;
         this._restRemaining = 0;
         this._restTotal     = 0;
         this._restEndsAt    = 0;
@@ -2866,23 +3728,37 @@ export default class SessionOverlay {
       ? ((this._restRemaining / this._restTotal) * 100).toFixed(1)
       : '100';
 
+    const step = this._restStep();
     const el = document.createElement('div');
     el.id        = 'session-rest-timer';
-    el.className = 'session-rest-bar';
+    el.className = `session-rest-bar${this._restPaused ? ' session-rest-bar--paused' : ''}`;
+    // − / pause / décompte / + / ignorer, comme la barre de repos de Strong
     el.innerHTML = `
       <div class="session-rest-bar__fill" id="session-rest-fill" style="width:${fillPct}%"></div>
       <div class="session-rest-bar__content">
-        <button type="button" class="session-rest-bar__btn" data-action="rest-add-time" aria-label="${escapeHtml(t('timer.add_minute_aria'))}">+1:00</button>
+        <button type="button" class="session-rest-bar__btn" data-action="rest-adjust" data-delta="${-step}"
+                aria-label="${escapeHtml(t('timer.rest_minus_aria', { n: step }))}">${escapeHtml(t('timer.rest_minus', { n: step }))}</button>
+        <button type="button" class="session-rest-bar__btn" data-action="rest-pause" aria-pressed="${this._restPaused}">
+          ${escapeHtml(t(this._restPaused ? 'timer.resume' : 'timer.pause'))}</button>
         <span class="session-rest-bar__time" id="session-rest-time" role="timer">${this._formatRestTime(this._restRemaining)}</span>
+        <button type="button" class="session-rest-bar__btn" data-action="rest-adjust" data-delta="${step}"
+                aria-label="${escapeHtml(t('timer.rest_plus_aria', { n: step }))}">${escapeHtml(t('timer.rest_plus', { n: step }))}</button>
         <button type="button" class="session-rest-bar__btn" data-action="rest-skip">${escapeHtml(t('timer.skip'))}</button>
       </div>`;
 
-    // Replace the idle timer row if found, otherwise append to the sets container
+    // La barre prend la place de la ligne de minuteur qui l'a lancée ; pour un
+    // repos automatique, elle se pose sous la série cochée ; à défaut, en fin
+    // de bloc.
     const timerRow = si !== -1
       ? this._overlay.querySelector(`.session-set-row--timer[data-ex-idx="${exIdx}"][data-si="${si}"]`)
       : null;
+    const anchorIdx = (!timerRow && this._restAnchor) ? this._restEx.sets.indexOf(this._restAnchor) : -1;
+    const anchorRow = anchorIdx === -1 ? null : this._overlay
+      .querySelector(`#session-sets-${exIdx} .session-set-row[data-si="${anchorIdx}"]`)?.closest('.set-row-wrap');
     if (timerRow) {
       timerRow.replaceWith(el);
+    } else if (anchorRow) {
+      anchorRow.after(el);
     } else {
       const setsEl = document.getElementById(`session-sets-${exIdx}`);
       if (setsEl) setsEl.appendChild(el);

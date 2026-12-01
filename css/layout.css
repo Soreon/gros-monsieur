@@ -308,6 +308,12 @@
   overflow-wrap: anywhere;
 }
 
+/* Un message sans bouton laisse passer les appuis vers ce qu'il recouvre
+   (en-tête de page, chrono) ; seuls les messages à action restent cliquables. */
+.toast:not(:has(button)) {
+  pointer-events: none;
+}
+
 .toast--success { border-color: var(--success); color: var(--success); }
 .toast--error   { border-color: var(--danger);  color: var(--danger);  }
 .toast--warning { border-color: var(--warning); color: var(--warning); }

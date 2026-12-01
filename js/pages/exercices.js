@@ -19,6 +19,7 @@ import { t, tn, getLocale } from '../i18n.js';
 import { escapeHtml, colorForId, normalize, groupLetter } from '../utils/helpers.js';
 import { dbGetAllExercises, dbGetAllSessions } from '../db.js';
 import { navigate } from '../router.js';
+import { openPageLayer } from '../back.js';
 import { isModalOpen, openModal, closeModal } from '../components/modal.js';
 import { choiceDialog } from '../components/dialog.js';
 import { showToast } from '../components/toast.js';
@@ -495,6 +496,18 @@ export default class ExercicesPage {
 
   _setSearchOpen(open) {
     listState.searchOpen = open;
+    // Recherche ouverte = une couche « retour » : le bouton retour la ferme
+    // au lieu de quitter l'onglet.
+    if (open && !this._searchLayer) {
+      this._searchLayer = openPageLayer(() => {
+        this._searchLayer = null;
+        this._closeSearch();
+      });
+    } else if (!open && this._searchLayer) {
+      const layer = this._searchLayer;
+      this._searchLayer = null;
+      layer.release();
+    }
     document.getElementById('ex-title')?.classList.toggle('hidden', open);
     document.getElementById('ex-actions')?.classList.toggle('hidden', open);
     document.getElementById('ex-search-bar')?.classList.toggle('search-bar--open', open);
