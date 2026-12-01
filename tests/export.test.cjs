@@ -413,4 +413,75 @@ module.exports = [
       assert.deepStrictEqual(unexpected, [], 'aucune autre erreur dans la page');
     },
   },
+
+  {
+    name: 'export par la feuille de partage (téléphone) : fichier partagé, annulation muette, repli sur le téléchargement',
+    async run(h) {
+      await h.goto('profil');
+
+      // Sur ordinateur (navigateur de bureau), même avec share=true : téléchargement
+      assert.strictEqual(await exp(h.page, 'canShareBackup'), false, 'pas de feuille de partage hors téléphone');
+
+      // Chrome pour Android : sait partager un fichier ; le journal garde ce qui part
+      const phone = (mode) => h.page.evaluate((m) => {
+        Object.defineProperty(navigator, 'userAgent', {
+          get: () => 'Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36',
+          configurable: true,
+        });
+        window.__shared = [];
+        Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true });
+        Object.defineProperty(navigator, 'share', {
+          configurable: true,
+          value: async (data) => {
+            const file = data.files[0];
+            window.__shared.push({ name: file.name, type: file.type, text: await file.text() });
+            if (m === 'abort') throw new DOMException('Share canceled', 'AbortError');
+            if (m === 'denied') throw new DOMException('Must be handling a user gesture', 'NotAllowedError');
+          },
+        });
+      }, mode);
+
+      await phone('ok');
+      assert.strictEqual(await exp(h.page, 'canShareBackup'), true);
+
+      // Export ordinaire sur téléphone : toujours un téléchargement (pas de partage sans demande)
+      const plain = await exportToJson(h);
+      assert.strictEqual(plain.result.code, 'ok');
+      assert.deepStrictEqual(await h.page.evaluate(() => window.__shared), [], 'aucun partage sans share: true');
+
+      // Partage : le fichier JSON complet part dans la feuille de partage, la date est mémorisée
+      await h.page.evaluate(() => localStorage.removeItem('gm-last-export'));
+      const shared = await exp(h.page, 'exportData', { share: true });
+      assert.strictEqual(shared.code, 'ok');
+      const sent = await h.page.evaluate(() => window.__shared);
+      assert.strictEqual(sent.length, 1);
+      assert.match(sent[0].name, /^gros-monsieur-\d{4}-\d{2}-\d{2}\.json$/);
+      assert.strictEqual(sent[0].type, 'application/json');
+      const payload = JSON.parse(sent[0].text);
+      assert.strictEqual(payload.version, 2);
+      assert.strictEqual(await exp(h.page, 'getLastExportTime'), payload.exportedAt);
+
+      // Feuille fermée sans choisir : annulé, la date ne bouge pas
+      await phone('abort');
+      await h.page.evaluate(() => localStorage.removeItem('gm-last-export'));
+      const aborted = await exp(h.page, 'exportData', { share: true });
+      assert.strictEqual(aborted.code, 'cancelled');
+      assert.strictEqual(await exp(h.page, 'getLastExportTime'), null, 'un partage annulé n\'est pas mémorisé');
+
+      // Partage refusé (geste trop ancien…) : l'export n'est pas perdu, il se télécharge
+      await phone('denied');
+      const [download, fallback] = await Promise.all([
+        h.page.waitForEvent('download'),
+        exp(h.page, 'exportData', { share: true }),
+      ]);
+      assert.strictEqual(fallback.code, 'ok');
+      assert.match(download.suggestedFilename(), /^gros-monsieur-\d{4}-\d{2}-\d{2}\.json$/);
+      assert.ok(await exp(h.page, 'getLastExportTime') > 0);
+
+      // Dans l'APK : le sélecteur de documents suffit, pas de feuille de partage
+      await phone('ok');
+      await h.page.evaluate(() => { window.Capacitor = { Plugins: { FileSaver: { saveText: async () => ({ status: 'saved', name: 'x.json' }) } } }; });
+      assert.strictEqual(await exp(h.page, 'canShareBackup'), false);
+    },
+  },
 ];

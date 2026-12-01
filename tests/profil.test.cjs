@@ -710,6 +710,63 @@ module.exports = [
     },
   },
 
+  {
+    name: 'rappel de sauvegarde : discret (rien si aucune séance depuis l\'export), partage vers Drive sur téléphone',
+    async run(h) {
+      const { page } = h;
+      const now = Date.now();
+      // Chrome pour Android qui sait partager un fichier ; le journal garde ce qui part
+      await h.context.addInitScript(() => {
+        Object.defineProperty(navigator, 'userAgent', {
+          get: () => 'Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 Chrome/140.0 Mobile Safari/537.36',
+          configurable: true,
+        });
+        window.__shared = [];
+        Object.defineProperty(navigator, 'canShare', { value: () => true, configurable: true });
+        Object.defineProperty(navigator, 'share', {
+          configurable: true,
+          value: async (data) => { window.__shared.push(data.files[0].name); },
+        });
+      });
+      await h.goto('profil');
+      const setLastExport = (daysAgo) => page.evaluate(
+        (ts) => localStorage.setItem('gm-last-export', String(ts)),
+        now - daysAgo * DAY_MS
+      );
+      const reminder = page.locator('[data-role="backup-reminder"]');
+
+      // Dernier export il y a 60 jours, mais la dernière séance est plus ancienne encore :
+      // rien à perdre de plus, pas de rappel
+      await h.dbCall('dbPutSession', makeSession('vieille', now - 90 * DAY_MS));
+      await setLastExport(60);
+      await reload(page);
+      assert.strictEqual(await reminder.count(), 0, 'aucune séance depuis le dernier export : pas de rappel');
+      await openSettings(page);
+      assert.strictEqual(await page.locator('[data-role="backup-warning"]').count(), 0);
+      // Le bouton de partage existe dans les réglages (téléphone), à côté de l'export
+      assert.strictEqual(await page.locator('[data-action="share-data"]').count(), 1);
+      assert.strictEqual(await page.locator('[data-action="export-data"]').count(), 1);
+      await page.click('[data-action="settings-back"]');
+
+      // Une séance faite depuis : le rappel revient, son bouton ouvre le partage
+      await h.dbCall('dbPutSession', makeSession('recente', now - 2 * DAY_MS));
+      await reload(page);
+      assert.match(await reminder.textContent(), /il y a 60 jours/);
+      assert.strictEqual(await reminder.locator('[data-action="share-data"]').count(), 1);
+      assert.strictEqual(await reminder.locator('[data-action="export-data"]').count(), 0);
+      assert.match((await reminder.locator('button').textContent()).trim(), /^Sauvegarder$/);
+      await shot(h, 'profil-rappel-discret');
+
+      await reminder.locator('[data-action="share-data"]').click();
+      await page.waitForSelector('#toast-container .toast--success');
+      const shared = await page.evaluate(() => window.__shared);
+      assert.strictEqual(shared.length, 1);
+      assert.match(shared[0], /^gros-monsieur-\d{4}-\d{2}-\d{2}\.json$/);
+      assert.strictEqual(await reminder.count(), 0, 'rappel retiré après la sauvegarde');
+      assert.deepStrictEqual(h.dialogs, [], 'aucun dialogue natif');
+    },
+  },
+
   // ───────────────────────────────────────────────────────────────────────────
   // Widgets
   // ───────────────────────────────────────────────────────────────────────────

@@ -117,20 +117,24 @@ let _exportPending = null;
  * - Dans l'APK (plugin natif `FileSaver`) : l'utilisateur choisit
  *   l'emplacement avec le sélecteur de documents d'Android. Un lien
  *   `<a download>` n'y produirait rien : la WebView ignore les téléchargements.
- * - Dans le navigateur : téléchargement classique par lien.
+ * - Dans le navigateur : téléchargement classique par lien, ou, avec
+ *   `share: true` quand {@link canShareBackup} le permet, la feuille de
+ *   partage du système (Drive, Gmail…) : la sauvegarde quitte alors le
+ *   téléphone en un geste.
  *
  * En cas de succès, mémorise la date (voir {@link getLastExportTime}).
  *
+ * @param {{ share?: boolean }} [options]
  * @returns {Promise<ExportResult>} ne rejette jamais
  */
-export function exportData() {
+export function exportData({ share = false } = {}) {
   if (!_exportPending) {
-    _exportPending = _exportData().finally(() => { _exportPending = null; });
+    _exportPending = _exportData(share).finally(() => { _exportPending = null; });
   }
   return _exportPending;
 }
 
-async function _exportData() {
+async function _exportData(share) {
   try {
     const payload = await _buildExportPayload();
     const json = JSON.stringify(payload, null, 2);
@@ -139,6 +143,7 @@ async function _exportData() {
       fileName: `gros-monsieur-${_fileDate(payload.exportedAt)}.json`,
       mimeType: 'application/json',
       text:     json,
+      share,
     });
     if (saved.cancelled) {
       return _result('cancelled', t('export.export_cancelled'));
@@ -207,14 +212,27 @@ async function _buildExportPayload() {
  *   l'emplacement avec le sélecteur de documents d'Android.
  * - Dans le navigateur : téléchargement par lien.
  *
- * @param {{ fileName: string, mimeType: string, text: string }} file
+ * @param {{ fileName: string, mimeType: string, text: string, share?: boolean }} file
+ *   `share` : passer par la feuille de partage du système (navigateur seulement)
  * @returns {Promise<{ cancelled: boolean, fileName: string }>} `fileName` est
  *   le nom réellement attribué (le système peut l'avoir changé en « nom (1) »)
  * @throws {Error} si l'enregistrement échoue
  */
-async function _saveTextFile({ fileName, mimeType, text }) {
+async function _saveTextFile({ fileName, mimeType, text, share = false }) {
   const saver = window.Capacitor?.Plugins?.FileSaver;
   if (!saver) {
+    if (share && canShareBackup()) {
+      try {
+        await navigator.share({ files: [new File([text], fileName, { type: mimeType })], title: fileName });
+        return { cancelled: false, fileName };
+      } catch (err) {
+        // Feuille fermée sans choisir : rien n'a été sauvegardé.
+        if (err?.name === 'AbortError') return { cancelled: true, fileName };
+        // Autre refus (le partage exige un geste récent de l'utilisateur) :
+        // on retombe sur le téléchargement plutôt que de perdre l'export.
+        console.warn('[export.js] Partage impossible, téléchargement à la place :', err);
+      }
+    }
     _downloadViaLink(text, fileName, mimeType);
     return { cancelled: false, fileName };
   }
@@ -223,6 +241,25 @@ async function _saveTextFile({ fileName, mimeType, text }) {
   if (res?.status === 'cancelled') return { cancelled: true, fileName };
   if (res?.status !== 'saved') throw new Error(res?.message || 'FileSaver');
   return { cancelled: false, fileName: res.name || fileName };
+}
+
+/**
+ * Peut-on proposer la feuille de partage du système pour la sauvegarde ?
+ * Seulement sur téléphone (Android, iPhone), quand le navigateur sait partager
+ * un fichier JSON : sur ordinateur, même quand le navigateur le sait (Edge sous
+ * Windows), le téléchargement est plus simple. Faux aussi dans l'APK, où le
+ * plugin FileSaver ouvre déjà le sélecteur de documents (Drive y figure).
+ * @returns {boolean}
+ */
+export function canShareBackup() {
+  try {
+    if (window.Capacitor?.Plugins?.FileSaver) return false;
+    if (!/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) return false;
+    if (typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return false;
+    return navigator.canShare({ files: [new File(['{}'], 'sauvegarde.json', { type: 'application/json' })] });
+  } catch {
+    return false;
+  }
 }
 
 /** Téléchargement navigateur : Blob + lien `<a download>` cliqué. */

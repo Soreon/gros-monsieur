@@ -104,43 +104,43 @@
 /* ============================================================
    1bis. RAPPEL DE SAUVEGARDE (.backup-reminder)
    Bandeau discret du tableau de bord : affiché seulement quand
-   il y a des séances et aucun export récent.
+   des séances ont été faites depuis le dernier export (ou aucun export).
    ============================================================ */
 
 .backup-reminder {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: 10px var(--space-2) 10px 14px;
+  padding: 6px var(--space-2) 6px 14px;
   margin-bottom: var(--space-4);
-  background: var(--warn-soft);
-  border-radius: 18px;
+  background: var(--surface-1);
+  border: 1px solid var(--line);
+  border-radius: 14px;
 }
 
+/* Rappel posé, pas alarmant : icône et texte en gris, pas de couleur d'alerte. */
 .backup-reminder__icon {
-  color: var(--set-w);
-  font-size: 20px;
+  color: var(--text-3);
+  font-size: 15px;
   flex-shrink: 0;
 }
 
-/* Texte en couleur de texte (la couleur d'alerte seule manque de contraste
-   sur fond clair) : c'est l'icône qui porte la couleur. */
 .backup-reminder__text {
   flex: 1;
   min-width: 0;
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
   font-weight: var(--fw-medium);
   line-height: 1.35;
-  color: var(--text);
+  color: var(--text-2);
 }
 
 .backup-reminder__btn {
   flex-shrink: 0;
   min-height: 44px;
   font-size: var(--text-sm);
-  font-weight: var(--fw-heavy);
-  background: var(--surface-1);
-  color: var(--text);
+  font-weight: var(--fw-medium);
+  background: transparent;
+  color: var(--text-2);
   border: none;
 }
 

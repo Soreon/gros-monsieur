@@ -38,7 +38,7 @@ import {
 } from '../db.js';
 import { setTheme, getThemePref, applyAccent, getAccentPref, supportsSystemAccent } from '../theme.js';
 import {
-  exportData, importData, getLastExportTime, exportCsv, exportMeasurementsCsv,
+  exportData, importData, getLastExportTime, exportCsv, exportMeasurementsCsv, canShareBackup,
 } from '../utils/export.js';
 import { pickCsvFile, parseStrongCsv, suggestMatches, runImport } from '../utils/strong-import.js';
 import { openModal, closeModal } from '../components/modal.js';
@@ -124,7 +124,10 @@ const LEGACY_MEASURE_TYPE_MAP = {
 const REST_MIN_SECONDS = 5;
 const REST_MAX_SECONDS = 30 * 60;
 
-/** Au-delà de ce délai sans export, la page rappelle de sauvegarder. */
+/**
+ * Au-delà de ce délai sans export, la page rappelle de sauvegarder (si des
+ * séances ont été faites depuis).
+ */
 const BACKUP_REMINDER_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -393,6 +396,7 @@ export default class ProfilPage {
 
       // ── Les deux vues (bouton des paramètres et rappel du tableau de bord) ──
       case 'export-data':         this._exportData(); break;
+      case 'share-data':          this._exportData({ share: true }); break;
     }
   }
 
@@ -577,7 +581,9 @@ export default class ProfilPage {
   /**
    * État de la sauvegarde. L'export est la seule sauvegarde des données :
    * on la rappelle quand il y a des séances à perdre et aucun export depuis
-   * plus de BACKUP_REMINDER_DAYS jours (ou jamais).
+   * plus de BACKUP_REMINDER_DAYS jours (ou jamais). Pas de rappel si aucune
+   * séance n'a été faite depuis le dernier export (partir en vacances ne
+   * doit pas déclencher d'alerte).
    * @returns {{ last: number|null, overdue: boolean, message: string }}
    */
   _backupState() {
@@ -587,6 +593,8 @@ export default class ProfilPage {
 
     const elapsed = Date.now() - last;
     if (elapsed <= BACKUP_REMINDER_DAYS * DAY_MS) return { last, overdue: false, message: '' };
+    const newest = this._sessions.reduce((max, s) => Math.max(max, Number(s?.startTime) || 0), 0);
+    if (newest <= last) return { last, overdue: false, message: '' };
     return { last, overdue: true, message: tn('profile.backup_overdue', Math.floor(elapsed / DAY_MS)) };
   }
 
@@ -594,12 +602,15 @@ export default class ProfilPage {
   _backupReminderHtml() {
     const { overdue, message } = this._backupState();
     if (!overdue) return '';
+    // Sur téléphone, le bouton ouvre la feuille de partage : un geste pour
+    // mettre la sauvegarde sur Drive (sinon, simple téléchargement du fichier).
+    const share = canShareBackup();
     return `
       <div class="backup-reminder" data-role="backup-reminder">
         <i class="fa-solid fa-triangle-exclamation backup-reminder__icon" aria-hidden="true"></i>
         <p class="backup-reminder__text">${escapeHtml(message)}</p>
-        <button type="button" class="btn btn--secondary backup-reminder__btn" data-action="export-data">
-          ${escapeHtml(t('action.export'))}
+        <button type="button" class="btn btn--secondary backup-reminder__btn" data-action="${share ? 'share-data' : 'export-data'}">
+          ${escapeHtml(t(share ? 'settings.share_data_short' : 'action.export'))}
         </button>
       </div>`;
   }
@@ -1272,6 +1283,15 @@ export default class ProfilPage {
               </button>
             </div>
 
+            ${canShareBackup() ? `
+            <div class="settings-row settings-row--stacked">
+              <button type="button" class="btn btn--secondary settings-action" data-action="share-data">
+                <i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i>
+                <span>${escapeHtml(t('settings.share_data'))}</span>
+              </button>
+              <p class="settings-row__sub">${escapeHtml(t('settings.share_data_hint'))}</p>
+            </div>` : ''}
+
             <div class="settings-row settings-row--stacked">
               <button type="button" class="btn btn--secondary settings-action" data-action="import-data">
                 <i class="fa-solid fa-file-import" aria-hidden="true"></i>
@@ -1562,9 +1582,9 @@ export default class ProfilPage {
   // Export / import des données (JSON)
   // ---------------------------------------------------------------------------
 
-  async _exportData() {
+  async _exportData({ share = false } = {}) {
     // exportData ne rejette jamais : c'est `code` qui dit ce qui s'est passé.
-    const result = await exportData();
+    const result = await exportData({ share });
     if (result.code === 'ok') {
       showToast(result.message, 'success', { duration: 5000 });
       this._refreshBackupInfo();
