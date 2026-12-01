@@ -5,7 +5,6 @@ import {
   formatDate,
   formatNumber,
   escapeHtml,
-  colorForId,
 } from '../utils/helpers.js';
 import {
   dbGetAllExercises,
@@ -39,6 +38,9 @@ import {
   applySetType,
   formatTempoShort,
 } from '../utils/set-fields.js';
+import {
+  supersetGroups, normalizeSupersets, nextInSuperset, linkSuperset, unlinkSuperset, supersetSignature,
+} from '../utils/supersets.js';
 import { setState } from '../store.js';
 import { openLayer } from '../back.js';
 import { openModal, closeModal } from '../components/modal.js';
@@ -106,10 +108,11 @@ export function autoSessionName(timestamp = Date.now()) {
 
 /** Structure d'une liste de blocs d'exercice : ordre des exercices et nombre de séries. */
 function structureOf(blocks) {
-  return (Array.isArray(blocks) ? blocks : []).map((block) => {
+  const list = Array.isArray(blocks) ? blocks : [];
+  return list.map((block) => {
     const count = (Array.isArray(block?.sets) ? block.sets : []).filter(s => s && s.type !== 'timer').length;
     return `${block?.exerciseId}×${count}`;
-  }).join('|');
+  }).join('|') + `#${supersetSignature(list)}`;   // super-séries comprises
 }
 
 export default class SessionOverlay {
@@ -307,8 +310,11 @@ export default class SessionOverlay {
           return set;
         }),
         note: ex.note || '',
+        // Super-série de la routine : les exercices restent enchaînés
+        ...(ex.supersetId ? { supersetId: ex.supersetId } : {}),
       })),
     };
+    normalizeSupersets(this._session.exercises, uid);
     // Structure de départ : sert, à la fin, à savoir si la séance s'est
     // écartée de sa routine (voir _routineProposal).
     this._session.startStructure = structureOf(this._session.exercises);
@@ -1216,10 +1222,20 @@ export default class SessionOverlay {
           </div>
         </div>`;
 
+    // Super-série : filet d'accent qui relie ses exercices, et son étiquette
+    const ss = supersetGroups(this._session.exercises)[exIdx];
+    const ssClass = ss
+      ? ` session-exercise--superset${ss.first ? ' session-exercise--ss-first' : ''}${ss.last ? ' session-exercise--ss-last' : ''}`
+      : '';
+    const ssTag = ss
+      ? `<span class="session-exercise__ss-tag"><i class="fa-solid fa-link" aria-hidden="true"></i>${escapeHtml(t('set.superset_tag', { letter: ss.letter }))}</span>`
+      : '';
+
     return `
-      <div class="session-exercise${exercise ? '' : ' session-exercise--missing'}" id="session-ex-${exIdx}">
+      <div class="session-exercise${exercise ? '' : ' session-exercise--missing'}${ssClass}" id="session-ex-${exIdx}">
         <div class="session-exercise__header">
           <div class="session-exercise__titles">
+            ${ssTag}
             <span class="session-exercise__name">${escapeHtml(name)}</span>
             ${meta || tag ? `<span class="session-exercise__meta">${escapeHtml(meta)}${tag}</span>` : ''}
           </div>
@@ -1838,6 +1854,7 @@ export default class SessionOverlay {
     const ex = this._session?.exercises[exIdx];
     if (!ex) return;
     const count = this._session.exercises.length;
+    const inSuperset = !!supersetGroups(this._session.exercises)[exIdx];
 
     // « Monter » / « Descendre » : chemin visible du réordonnancement, qui
     // n'existait que par un appui long sur le nom de l'exercice.
@@ -1845,6 +1862,11 @@ export default class SessionOverlay {
       // Durées de repos : réglées sur l'exercice lui-même, donc pas sans lui
       this._getExercise(ex.exerciseId) && { value: 'rest', label: t('session.rest_settings'), icon: 'fa-regular fa-stopwatch' },
       { value: 'plates',  label: t('plates.title'),             icon: 'fa-solid fa-calculator' },
+      count > 1 && {
+        value: 'superset', icon: 'fa-solid fa-link',
+        label: t(inSuperset ? 'session.superset_add' : 'session.superset_with'),
+      },
+      inSuperset && { value: 'unsuperset', label: t('session.superset_remove'), icon: 'fa-solid fa-link-slash' },
       exIdx > 0         && { value: 'up',   label: t('session.move_up'),   icon: 'fa-solid fa-arrow-down session-icon-flip' },
       exIdx < count - 1 && { value: 'down', label: t('session.move_down'), icon: 'fa-solid fa-arrow-down' },
       { value: 'replace', label: t('session.replace_exercise'), icon: 'fa-solid fa-right-left' },
@@ -1860,6 +1882,11 @@ export default class SessionOverlay {
     switch (choice) {
       case 'rest':    this._openRestSettings(ex);     break;
       case 'plates':  this._openPlateCalc(idx);       break;
+      case 'superset':   this._pickSupersetPartner(ex); break;
+      case 'unsuperset':
+        unlinkSuperset(this._session.exercises, idx);
+        this._afterReorder();
+        break;
       case 'up':      this._moveExercise(idx, -1);    break;
       case 'down':    this._moveExercise(idx, 1);     break;
       case 'replace': this._openExercisePicker(ex);   break;
@@ -1879,8 +1906,47 @@ export default class SessionOverlay {
     document.getElementById(`session-ex-${to}`)?.scrollIntoView({ block: 'nearest' });
   }
 
+  /**
+   * « Super-série avec… » : choix de l'exercice à enchaîner avec `ex`. Il
+   * rejoint la super-série de `ex` (créée au besoin) et vient se placer juste
+   * après elle, comme dans Strong.
+   */
+  async _pickSupersetPartner(ex) {
+    const list   = this._session?.exercises;
+    const idx    = list ? list.indexOf(ex) : -1;
+    if (idx === -1) return;
+    const groups = supersetGroups(list);
+    const mine   = groups[idx]?.id ?? null;
+    const choices = list
+      .map((other, i) => ({ other, i }))
+      .filter(({ i }) => i !== idx && !(mine && groups[i]?.id === mine))
+      .map(({ other, i }) => ({
+        value: String(i),
+        label: groups[i]
+          ? `${this._exerciseLabel(other)} · ${t('set.superset_tag', { letter: groups[i].letter })}`
+          : this._exerciseLabel(other),
+        icon: 'fa-solid fa-link',
+      }));
+    if (choices.length === 0) return;
+
+    const choice = await choiceDialog({
+      title:   t('session.superset_pick', { name: this._exerciseLabel(ex) }),
+      message: t('session.superset_hint'),
+      choices,
+    });
+    if (choice === null || !this._session) return;
+    const partner = list[Number(choice)];
+    const from = this._session.exercises.indexOf(ex);
+    const to   = this._session.exercises.indexOf(partner);
+    if (from === -1 || to === -1) return;   // la séance a changé entre-temps
+    linkSuperset(this._session.exercises, from, to, uid());
+    this._afterReorder();
+  }
+
   /** Après tout changement d'ordre des exercices (menu ou glisser-déposer). */
   _afterReorder() {
+    // Un déplacement peut séparer les exercices d'une super-série
+    normalizeSupersets(this._session.exercises, uid);
     // Même exercice présent dans deux blocs : l'ordre des lignes décide de
     // laquelle porte le record.
     this._refreshRecords();
@@ -1908,6 +1974,7 @@ export default class SessionOverlay {
     const idx = this._session ? this._session.exercises.indexOf(ex) : -1;
     if (idx === -1) return;
     this._session.exercises.splice(idx, 1);
+    normalizeSupersets(this._session.exercises, uid);
     // Si le repos en cours appartenait à cet exercice, l'arrêter
     if (this._restEx === ex) this._stopRestTimerImmediate();
     this._refreshRecords();
@@ -2379,8 +2446,11 @@ export default class SessionOverlay {
       // Catégorie recopiée, comme le nom : si l'exercice est supprimé un
       // jour, ses séries restent lisibles et notées avec la bonne règle.
       if (category) block.category = category;
+      if (ex.supersetId) block.supersetId = ex.supersetId;
       exercises.push(block);
     }
+    // Un bloc écarté (rien de fait) peut laisser un exercice seul dans sa super-série
+    normalizeSupersets(exercises, uid);
 
     // `startStructure` ne sert qu'à la séance en cours (proposition de mise à
     // jour de la routine) : il ne va pas dans l'historique.
@@ -2558,7 +2628,11 @@ export default class SessionOverlay {
         if (target?.distance > 0) out.distance = target.distance;
         return out;
       });
-      return { ...(src || {}), exerciseId: block.exerciseId, sets, note: src?.note ?? '' };
+      const out = { ...(src || {}), exerciseId: block.exerciseId, sets, note: src?.note ?? '' };
+      // Super-séries : celles de la séance
+      if (block.supersetId) out.supersetId = block.supersetId;
+      else delete out.supersetId;
+      return out;
     });
   }
 
@@ -2904,11 +2978,11 @@ export default class SessionOverlay {
     navigator.vibrate?.(50);
     const itemsHtml = this._session.exercises.map((ex, i) => {
       const name     = this._exerciseLabel(ex);
-      const color    = colorForId(ex.exerciseId);
       const initial  = name.trim().charAt(0).toUpperCase();
+      // Initiale sur tuile neutre, comme les listes d'exercices des routines
       return `
         <div class="session-reorder__item" data-ex-idx="${i}">
-          <div class="session-exercise__icon" style="background:${color}22;color:${color};">${escapeHtml(initial)}</div>
+          <div class="session-reorder__icon" aria-hidden="true">${escapeHtml(initial)}</div>
           <span class="session-reorder__name">${escapeHtml(name)}</span>
           <i class="fa-solid fa-grip-lines session-reorder__grip" aria-hidden="true"></i>
         </div>`;
@@ -3534,6 +3608,9 @@ export default class SessionOverlay {
       if (!next.completed) this._startRestTimer(next.duration ?? this._restDuration, exIdx, si + 1);
       return;
     }
+    // Super-série : on enchaîne sur l'exercice suivant sans repos ; celui-ci
+    // part après la série du dernier exercice (règle de Strong).
+    if (nextInSuperset(this._session.exercises, exIdx) !== -1) return;
     const seconds = this._restSecondsFor(ex, ex.sets[si]);
     if (seconds > 0) this._startRestTimer(seconds, exIdx, null, ex.sets[si]);
     // Pas de repos après cette série (dégressive, échauffement…) : celui de

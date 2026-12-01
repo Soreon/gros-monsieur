@@ -226,6 +226,21 @@
   -webkit-user-select: none;
 }
 
+.session-reorder__icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-lg);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 18px;
+  font-weight: var(--fw-black);
+  font-stretch: var(--wdth-condensed);
+}
+
 .session-reorder__name {
   flex: 1;
   font-size: 20px;
@@ -269,6 +284,49 @@
   align-items: center;
   gap: var(--space-2);
   padding-left: 6px;
+}
+
+/* Super-série : un filet d'accent relie ses exercices, sans séparateur entre eux */
+.session-exercise--superset {
+  position: relative;
+}
+
+.session-exercise--superset::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 16px;
+  bottom: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.session-exercise--superset:not(.session-exercise--ss-first) {
+  margin-top: 0;
+  padding-top: 12px;
+  border-top: none;
+}
+
+.session-exercise--superset:not(.session-exercise--ss-first)::before {
+  top: 0;
+}
+
+.session-exercise--ss-last::before {
+  bottom: 8px;
+}
+
+.session-exercise__ss-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semi);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-text);
 }
 
 .session-exercise__titles {

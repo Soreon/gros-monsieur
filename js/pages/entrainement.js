@@ -60,6 +60,9 @@ import { navigate } from '../router.js';
 import { getState, subscribe, unsubscribe } from '../store.js';
 import { EXAMPLE_ROUTINES, exampleExercises } from '../data/routines-exemples.js';
 import {
+  supersetGroups, normalizeSupersets, isLinkedToNext, toggleSupersetLink,
+} from '../utils/supersets.js';
+import {
   SET_FIELDS,
   setColumns,
   fieldValue,
@@ -637,6 +640,12 @@ export default class EntrainementPage {
     return `<span class="${cls}" aria-hidden="true">${escapeHtml(initial)}</span>`;
   }
 
+  /** Étiquette « Super-série A » d'un exercice de routine (rien hors super-série). */
+  _supersetTagHtml(ss) {
+    if (!ss) return '';
+    return `<span class="routine-ss-tag"><i class="fa-solid fa-link" aria-hidden="true"></i>${escapeHtml(t('set.superset_tag', { letter: ss.letter }))}</span>`;
+  }
+
   _archivedBadgeHtml(info) {
     if (!info.archived) return '';
     return `<span class="routine-badge"><i class="fa-solid fa-box-archive" aria-hidden="true"></i>${escapeHtml(t('workout.archived_badge'))}</span>`;
@@ -932,16 +941,18 @@ export default class EntrainementPage {
     const id = escapeHtml(routine.id);
     const note = String(routine.note ?? '').trim();
 
+    const groups = supersetGroups(entries);
     const exercisesHtml = entries.length === 0
       ? `<p class="routine-detail__empty">${t('workout.no_exercises')}</p>`
-      : entries.map(entry => {
+      : entries.map((entry, i) => {
           const info = this._entryInfo(entry);
           const sub = info.missing ? t('workout.exercise_deleted_hint') : this._setsLabel(entry);
           const values = info.missing ? '' : this._setsValuesText(entry, info);
           return `
-            <div class="routine-detail__exercise-row${info.missing ? ' routine-detail__exercise-row--missing' : ''}">
+            <div class="routine-detail__exercise-row${info.missing ? ' routine-detail__exercise-row--missing' : ''}${groups[i] ? ' routine-detail__exercise-row--superset' : ''}">
               ${this._entryIconHtml(entry, info, 'routine-detail__exercise-icon')}
               <div class="routine-detail__exercise-body">
+                ${this._supersetTagHtml(groups[i])}
                 <div class="routine-detail__exercise-name">
                   <span class="routine-detail__exercise-label">${escapeHtml(info.name)}</span>
                   ${this._archivedBadgeHtml(info)}
@@ -1098,15 +1109,26 @@ export default class EntrainementPage {
       return `<p class="editor-exercise-list__empty">${t('workout.no_exercises')}</p>`;
     }
     const last = entries.length - 1;
+    const groups = supersetGroups(entries);
     return entries.map((entry, idx) => {
       const info = this._entryInfo(entry);
       const name = escapeHtml(info.name);
       const icon = this._entryIconHtml(entry, info, 'editor-exercise-item__icon');
+      const ss = groups[idx];
       const label = `
         <span class="editor-exercise-item__name">
+          ${this._supersetTagHtml(ss)}
           <span class="editor-exercise-item__label">${name}</span>
           ${this._archivedBadgeHtml(info)}
         </span>`;
+      // Maillon vers l'exercice suivant : les enchaîner en super-série
+      const linked = isLinkedToNext(entries, idx);
+      const linkBtn = idx < last ? `
+            <button type="button" class="btn btn--icon editor-exercise-item__link${linked ? ' editor-exercise-item__link--on' : ''}"
+                    data-action="toggle-superset" data-idx="${idx}" aria-pressed="${linked}"
+                    aria-label="${escapeHtml(t('workout.superset_toggle', { name: info.name }))}">
+              <i class="fa-solid fa-link" aria-hidden="true"></i>
+            </button>` : '';
 
       // Exercice supprimé : plus de séries à régler, la ligne ne sert qu'à
       // être vue, déplacée ou retirée.
@@ -1130,9 +1152,10 @@ export default class EntrainementPage {
            </button>`;
 
       return `
-        <div class="editor-exercise-item${info.missing ? ' editor-exercise-item--missing' : ''}" data-idx="${idx}">
+        <div class="editor-exercise-item${info.missing ? ' editor-exercise-item--missing' : ''}${ss ? ' editor-exercise-item--superset' : ''}" data-idx="${idx}">
           ${main}
           <div class="editor-exercise-item__actions">
+            ${linkBtn}
             <button type="button" class="btn btn--icon editor-exercise-item__move editor-exercise-item__move--up"
                     data-action="move-exercise-up" data-idx="${idx}" ${idx === 0 ? 'disabled' : ''}
                     aria-label="${escapeHtml(t('workout.move_up', { name: info.name }))}">
@@ -1196,6 +1219,8 @@ export default class EntrainementPage {
     const to = idx + delta;
     if (!list || idx < 0 || idx >= list.length || to < 0 || to >= list.length) return;
     [list[idx], list[to]] = [list[to], list[idx]];
+    // Un exercice sorti d'une super-série par le déplacement la quitte
+    normalizeSupersets(list, uid);
     this._reRenderEditorList();
 
     // Le focus suit la ligne déplacée (plusieurs crans d'affilée au clavier) ;
@@ -2495,7 +2520,18 @@ export default class EntrainementPage {
         const idx = parseInt(target.dataset.idx, 10);
         if (!isNaN(idx) && this._editRoutine) {
           this._editRoutine.exercises.splice(idx, 1);
+          normalizeSupersets(this._editRoutine.exercises, uid);
           this._reRenderEditorList();
+        }
+        break;
+      }
+
+      case 'toggle-superset': {
+        const idx = parseInt(target.dataset.idx, 10);
+        if (!isNaN(idx) && this._editRoutine) {
+          toggleSupersetLink(this._editRoutine.exercises, idx, uid());
+          this._reRenderEditorList();
+          this._page?.querySelector(`[data-action="toggle-superset"][data-idx="${idx}"]`)?.focus({ preventScroll: true });
         }
         break;
       }

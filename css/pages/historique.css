@@ -787,6 +787,24 @@
   border-bottom: 1px solid var(--border);
 }
 
+/* Super-série : filet d'accent à gauche et étiquette au-dessus du nom */
+.hist-exercise--superset {
+  border-left: 3px solid var(--accent);
+}
+
+.hist-exercise__ss-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-top: var(--space-3);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semi);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+
 /* Le nom est un bouton vers la fiche de l'exercice */
 .hist-exercise__link {
   display: flex;

@@ -982,6 +982,43 @@ button.editor-exercise-item__main:active {
   color: var(--danger);
 }
 
+/* Super-séries : maillon vers l'exercice suivant, filet d'accent à gauche */
+.editor-exercise-item__link {
+  color: var(--text-3);
+  opacity: 0.6;
+}
+
+.editor-exercise-item__link--on {
+  opacity: 1;
+}
+
+.editor-exercise-item__link--on {
+  color: var(--accent-text);
+}
+
+.editor-exercise-item--superset {
+  border-left: 3px solid var(--accent);
+}
+
+.routine-detail__exercise-row--superset {
+  border-left: 3px solid var(--accent);
+  padding-left: var(--space-2);
+}
+
+.routine-ss-tag {
+  display: flex;
+  flex-basis: 100%;          /* sa propre ligne, au-dessus du nom */
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semi);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-text);
+}
+
 /* -------------------------------------------------------------------
    "Add exercise" dashed button
    ------------------------------------------------------------------- */

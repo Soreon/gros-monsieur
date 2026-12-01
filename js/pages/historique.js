@@ -48,6 +48,7 @@ import {
   SET_FIELDS, setColumns, typingClock, durationFromDigits,
   formatClock as formatSetClock,
 } from '../utils/set-fields.js';
+import { supersetGroups, normalizeSupersets } from '../utils/supersets.js';
 import {
   firstDayOfWeek,
   formatDuration,
@@ -1110,8 +1111,9 @@ export default class HistoriquePage {
          </div>`
       : '';
 
+    const groups = supersetGroups(session.exercises || []);
     const exercisesHtml = (session.exercises || [])
-      .map(ex => this._exerciseHtml(ex))
+      .map((ex, i) => this._exerciseHtml(ex, groups[i]))
       .join('');
 
     this.container.innerHTML = `
@@ -1161,9 +1163,16 @@ export default class HistoriquePage {
     this._bindDetailEvents();
   }
 
-  _exerciseHtml(exercise) {
+  /**
+   * @param {object} exercise - bloc de la séance
+   * @param {object|null} [ss] - sa super-série (supersetGroups), s'il en fait partie
+   */
+  _exerciseHtml(exercise, ss = null) {
     const name     = this._exerciseName(exercise);
     const category = this._categoryOf(exercise);
+    const ssTag = ss
+      ? `<span class="hist-exercise__ss-tag"><i class="fa-solid fa-link" aria-hidden="true"></i>${escapeHtml(t('set.superset_tag', { letter: ss.letter }))}</span>`
+      : '';
 
     let bestSetHtml = '';
     const best = exercise.bestSet ? formatSet(exercise.bestSet, category) : '';
@@ -1195,8 +1204,9 @@ export default class HistoriquePage {
       : `<p class="hist-exercise__name hist-exercise__name--plain">${escapeHtml(name)}</p>`;
 
     return `
-      <div class="hist-exercise">
+      <div class="hist-exercise${ss ? ' hist-exercise--superset' : ''}">
         <div class="hist-exercise__header">
+          ${ssTag}
           ${nameHtml}
           ${bestSetHtml}
         </div>
@@ -1390,6 +1400,7 @@ export default class HistoriquePage {
         .map(ex => ({
           exerciseId: ex.exerciseId,
           note: '',
+          ...(ex.supersetId ? { supersetId: ex.supersetId } : {}),
           sets: (ex.sets || [])
             .filter(s => s.type !== 'timer')
             .map(s => {
@@ -1398,6 +1409,9 @@ export default class HistoriquePage {
                 weight: s.weight || 0,
                 reps:   s.reps   || 0,
               };
+              // Durée et distance (gainage, cardio) reprises comme cibles aussi
+              if (s.duration > 0) set.duration = s.duration;
+              if (s.distance > 0) set.distance = s.distance;
               // Série à durée (positive, négative…) : mêmes durées
               if (isTempoType(set.type)) set.tempo = normalizeTempo(set.type, s.tempo);
               return set;
@@ -2063,6 +2077,8 @@ export default class HistoriquePage {
         sets,
       });
     }
+    // Un exercice retiré peut laisser son partenaire seul dans une super-série
+    normalizeSupersets(exercises);
 
     const moved = startTime !== original.startTime || duration !== original.duration;
     return {
