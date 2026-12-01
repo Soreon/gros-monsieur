@@ -34,6 +34,7 @@ jobs:
       - run: npm test
         env:
           GM_BROWSER_CHANNEL: chrome
+          TZ: Europe/Paris
       # Captures d'écran des tests en échec (tests/.out).
       - name: Captures des échecs
         if: failure()

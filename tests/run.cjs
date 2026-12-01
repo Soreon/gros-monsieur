@@ -10,6 +10,12 @@
  * Un test échoue s'il lève une exception ou si la page a produit une erreur
  * JS (sauf `allowErrors: true`).
  */
+// Les tests fabriquent leurs dates avec le fuseau de ce processus
+// (new Date(2026, 0, 5, 18)) alors que le navigateur est réglé sur Paris
+// (harness.cjs) : même fuseau des deux côtés, quelle que soit la machine
+// (le serveur d'intégration continue est en UTC, d'où des heures décalées d'1 h).
+process.env.TZ = 'Europe/Paris';
+
 const fs = require('fs');
 const path = require('path');
 const { startServer, launchBrowser, openApp } = require('./lib/harness.cjs');
