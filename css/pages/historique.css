@@ -49,6 +49,350 @@
 
 
 /* ============================================================
+   0 bis. EN-TETE DE LA LISTE : présentation, recherche, filtre
+   ============================================================ */
+
+.hist-header {
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+/* Liste / calendrier : deux boutons accolés, celui de la vue affichée plein */
+.hist-switch {
+  display: flex;
+  flex-shrink: 0;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+}
+
+.hist-switch__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 44px;
+  border-radius: calc(var(--radius-md) - 2px);
+  color: var(--text-secondary);
+  font-size: var(--text-lg);
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background var(--duration-fast) var(--ease),
+    color var(--duration-fast) var(--ease);
+}
+
+.hist-switch__btn--active {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.hist-switch__svg {
+  display: block;
+}
+
+/* Champ de recherche + bouton du filtre par exercice */
+.hist-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.hist-search {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.hist-search__icon {
+  position: absolute;
+  left: var(--space-3);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  pointer-events: none;
+}
+
+.hist-search__input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 44px 0 calc(var(--space-3) + 24px);
+  box-sizing: border-box;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  font-family: var(--font);
+  font-size: var(--text-base); /* ≥16px : évite le zoom auto de Safari iOS au focus */
+  color: var(--text);
+}
+
+.hist-search__input:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+
+.hist-search__input::placeholder {
+  color: var(--text-disabled);
+}
+
+/* Un seul « × » : le nôtre (pas la croix native du champ) */
+.hist-search__input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.hist-search__clear {
+  position: absolute;
+  top: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  color: var(--text-secondary);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* display: flex l'emporterait sur l'attribut hidden */
+.hist-search__clear[hidden] {
+  display: none;
+}
+
+.hist-filter-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hist-filter-btn--active {
+  background: var(--accent-dim);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* Filtre actif : « Squat (Barre) × » — un tap le retire */
+.hist-filter-row {
+  display: flex;
+  margin-bottom: var(--space-3);
+}
+
+.hist-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-full);
+  background: var(--accent-dim);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-semi);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hist-filter-chip__name {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* « 3 séances trouvées » */
+.hist-found {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+.hist-noresult .btn {
+  min-height: 44px;
+  margin-top: var(--space-4);
+}
+
+
+/* ============================================================
+   0 ter. CALENDRIER
+   Un mois à la fois ; jours d'entraînement = pastilles pleines.
+   ============================================================ */
+
+.hist-cal {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-2) var(--space-3);
+  box-shadow: var(--shadow-sm);
+}
+
+/* ‹  Janvier 2026  [Aujourd'hui]  › */
+.hist-cal__nav {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-bottom: var(--space-1);
+}
+
+.hist-cal__nav-btn {
+  width: 44px;
+  height: 44px;
+}
+
+.hist-cal__nav-btn:disabled {
+  opacity: 0.3;
+  pointer-events: none;
+}
+
+.hist-cal__title {
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  font-size: var(--text-md);
+  font-weight: var(--fw-bold);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hist-cal__today-btn {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  color: var(--accent);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-semi);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hist-cal__today-btn:active {
+  background: var(--accent-dim);
+}
+
+.hist-cal__weekdays,
+.hist-cal__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.hist-cal__weekday {
+  padding: var(--space-1) 0;
+  text-align: center;
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semi);
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+/* Une case : 44 px au moins (c'est un bouton les jours d'entraînement) */
+.hist-cal__day {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 46px;
+  border-radius: var(--radius-md);
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Le numéro, dans une pastille */
+.hist-cal__num {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+/* Jour d'entraînement : pastille pleine */
+.hist-cal__day--has .hist-cal__num {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: var(--fw-bold);
+}
+
+/* Aujourd'hui : cerclé (autour de la pastille si c'est un jour d'entraînement) */
+.hist-cal__day--today .hist-cal__num {
+  box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--accent);
+  color: var(--text);
+  font-weight: var(--fw-bold);
+}
+
+.hist-cal__day--today.hist-cal__day--has .hist-cal__num {
+  color: var(--on-accent);
+}
+
+/* Jour choisi : la case entière se détache */
+.hist-cal__day--selected {
+  background: var(--bg-elevated);
+}
+
+.hist-cal__day--has:active .hist-cal__num {
+  transform: scale(0.92);
+}
+
+/* Plusieurs séances le même jour : leur nombre, en coin */
+.hist-cal__count {
+  position: absolute;
+  top: 1px;
+  right: 50%;
+  margin-right: -24px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: var(--radius-full);
+  background: var(--warning);
+  color: #1c1f26;
+  font-size: 10px;
+  font-weight: var(--fw-bold);
+  line-height: 16px;
+  text-align: center;
+}
+
+/* Total du mois : « 12 entraînements · 14h 5m · 48 200 kg » */
+.hist-cal__summary {
+  margin: var(--space-3) 0;
+  text-align: center;
+  font-size: var(--text-sm);
+  font-weight: var(--fw-semi);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.hist-cal__summary--empty {
+  font-weight: var(--fw-normal);
+  font-style: italic;
+}
+
+/* Jour choisi, au-dessus de ses séances */
+.hist-cal__day-title {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-bold);
+  color: var(--text-secondary);
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+
+
+/* ============================================================
    1. EN-TETE DE MOIS (sticky section header)
    ============================================================ */
 
@@ -329,8 +673,27 @@
 /* ── Bouton « Refaire cette séance » ──
    Réutilise .btn .btn--primary .btn--full (components.css) : seul l'espacement
    avec la liste d'exercices est défini ici. */
-.hist-detail__repeat {
+.hist-detail__actions {
+  display: flex;
+  gap: var(--space-2);
   margin-bottom: var(--space-5);
+}
+
+.hist-detail__actions .btn {
+  min-height: 48px;
+}
+
+/* « Refaire » prend la place ; son libellé passe à la ligne plutôt que de
+   pousser « Partager » hors de l'écran (libellés longs, petits écrans). */
+.hist-detail__repeat {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  line-height: 1.15;
+}
+
+.hist-detail__share {
+  flex-shrink: 0;
 }
 
 /* Colonne individuelle de stat */
@@ -679,10 +1042,48 @@
   padding: var(--space-3) var(--space-4) var(--space-4);
 }
 
+/* Nom, puis « remplacer » et « retirer » */
+.hist-edit-ex__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-right: calc(-1 * var(--space-2));
+}
+
 .hist-edit-ex__name {
+  flex: 1;
+  min-width: 0;
   font-size: var(--text-md);
   font-weight: var(--fw-semi);
   color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.hist-edit-ex__btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.hist-edit-ex__btn--danger {
+  color: var(--danger);
+}
+
+.hist-edit-ex__btn:active {
+  background: var(--bg-elevated);
+  transform: scale(0.94);
+}
+
+/* « + Ajouter un exercice », sous le dernier exercice */
+.hist-edit__add-ex {
+  min-height: 48px;
 }
 
 .hist-edit-sets {

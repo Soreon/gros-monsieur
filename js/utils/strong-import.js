@@ -35,11 +35,17 @@ const COL = {
 /**
  * Table d'équivalence des suffixes de matériel Strong (en anglais) → catalogue
  * (en français, voir exercises-seed.js) :
- *   (Barbell)     → (Barre)
- *   (Dumbbell)    → (Haltère)
- *   (Cable)       → (Machine)  (Cable Fly/Row/Curl (Machine) du catalogue)
- *   (Bodyweight)  → (Poids corporel)
- *   (Machine)     → identique (aucune traduction)
+ *   (Barbell)        → (Barre)
+ *   (Dumbbell)       → (Haltère)
+ *   (Cable)          → (Poulie), à défaut (Machine) (Cable Fly/Row/Curl (Machine)
+ *                      du catalogue d'origine)
+ *   (Bodyweight)     → (Poids corporel)
+ *   (Smith Machine)  → (Barre guidée)
+ *   (Band)           → (Élastique)
+ *   (Assisted)       → (Assisté) / (Assistée)
+ *   (Plate)          → (Disque)
+ *   (Stability Ball) → (Ballon)
+ *   (Machine), (Kettlebell) → identiques (aucune traduction)
  * « (Haltères) » reste accepté : c'était le suffixe de certains exercices
  * avant l'harmonisation du catalogue, et un exercice de base dont le
  * renommage a été bloqué par un homonyme personnalisé le porte encore. Pour
@@ -47,11 +53,83 @@ const COL = {
  * Les motifs et variantes sont exprimés en forme normalisée (normalize()).
  */
 const STRONG_SUFFIX_VARIANTS = [
-  [/\(barbell\)/,    ['(barre)']],
-  [/\(dumbbell\)/,   ['(haltere)', '(halteres)']],
-  [/\(cable\)/,      ['(machine)']],
-  [/\(bodyweight\)/, ['(poids corporel)']],
+  [/\(barbell\)/,        ['(barre)']],
+  [/\(dumbbell\)/,       ['(haltere)', '(halteres)']],
+  [/\(cable\)/,          ['(poulie)', '(machine)']],
+  [/\(bodyweight\)/,     ['(poids corporel)']],
+  [/\(smith machine\)/,  ['(barre guidee)']],
+  [/\(band\)/,           ['(elastique)']],
+  [/\(assisted\)/,       ['(assiste)', '(assistee)']],
+  [/\(plate\)/,          ['(disque)']],
+  [/\(stability ball\)/, ['(ballon)']],
 ];
+
+/**
+ * Noms de Strong qui diffèrent de ceux du catalogue au-delà du suffixe
+ * (nom français, autre libellé, autre suffixe) → id de l'exercice du catalogue.
+ * Clés en forme normalisée (normalize()). Consultée après l'égalité de nom :
+ * un exercice existant qui porte exactement le nom importé l'emporte toujours.
+ */
+const STRONG_NAME_ALIASES = {
+  // Poids du corps
+  'pull up':                      'ex_pullup',
+  'chin up':                      'ex_chinup',
+  'wide pull up':                 'ex_pullup_wide',
+  'pull up (assisted)':           'ex_pullup_assisted',
+  'chin up (assisted)':           'ex_chinup_assisted',
+  'triceps dip':                  'ex_dips',
+  'triceps dip (assisted)':       'ex_dips_assisted',
+  'bench dip':                    'ex_dips_bench',
+  'push up':                      'ex_pushup',
+  'push up (knees)':              'ex_pushup_knees',
+  'plank':                        'ex_plank_duration',
+  'reverse plank':                'ex_reverse_plank_duration',
+  'burpee':                       'ex_burpees',
+  'mountain climber':             'ex_mountain_climbers',
+  'bicycle crunch':               'ex_bicycle_crunch',
+  'flat leg raise':               'ex_leg_raise',
+  'lunge (bodyweight)':           'ex_lunges_bodyweight',
+  // Charges
+  'lunge (dumbbell)':             'ex_lunges_dumbbell',
+  'bench press (dumbbell)':       'ex_dumbbell_press',
+  'incline bench press (dumbbell)': 'ex_incline_dumbbell_press',
+  'overhead press (dumbbell)':    'ex_shoulder_press_dumbbell',
+  'triceps extension (dumbbell)': 'ex_tricep_overhead_extension_dumbbell',
+  'bent over one arm row (dumbbell)': 'ex_dumbbell_row',
+  'bulgarian split squat':        'ex_bulgarian_split_squat_dumbbell',
+  'front squat (barbell)':        'ex_front_squat_barbell',
+  'strict military press (barbell)': 'ex_military_press_barbell',
+  'bench press - close grip (barbell)': 'ex_close_grip_bench_press_barbell',
+  'push press':                   'ex_push_press_barbell',
+  'hack squat':                   'ex_hack_squat_machine',
+  'leg press':                    'ex_leg_press_machine',
+  'hip abductor (machine)':       'ex_hip_abduction_machine',
+  'lying leg curl (machine)':     'ex_leg_curl_machine',
+  'seated calf raise (plate loaded)': 'ex_seated_calf_raise_machine',
+  'shoulder press (plate loaded)':    'ex_shoulder_press_machine',
+  'seated row (cable)':           'ex_cable_row_machine',
+  'bicep curl (cable)':           'ex_cable_curl_machine',
+  'triceps pushdown (cable - straight bar)': 'ex_tricep_pushdown_machine',
+  'cable crossover':              'ex_cable_fly_machine',
+  'lat pulldown (single arm)':    'ex_lat_pulldown_single_arm_cable',
+  // Cardio et durée
+  'running':                      'ex_running_cardio',
+  'running (treadmill)':          'ex_treadmill_cardio',
+  'walking':                      'ex_walking_cardio',
+  'hiking':                       'ex_hiking_cardio',
+  'cycling':                      'ex_cycling_cardio',
+  'cycling (indoor)':             'ex_stationary_bike_cardio',
+  'swimming':                     'ex_swimming_cardio',
+  'rowing (machine)':             'ex_rowing_machine_cardio',
+  'elliptical machine':           'ex_elliptical_cardio',
+  'jump rope':                    'ex_jump_rope_cardio',
+  'climbing':                     'ex_climbing_cardio',
+  'skating':                      'ex_skating_cardio',
+  'skiing':                       'ex_skiing_cardio',
+  'stretching':                   'ex_stretching_duration',
+  'yoga':                         'ex_yoga_duration',
+  'aerobics':                     'ex_aerobics_duration',
+};
 
 // ── Sélection + lecture du fichier ────────────────────────────
 
@@ -333,7 +411,11 @@ export function parseStrongCsv(text) {
  * correspondant :
  *  1. égalité exacte (après trim) ;
  *  2. égalité en forme normalisée (minuscules, sans accents) ;
- *  3. égalité après traduction des suffixes de matériel Strong → catalogue
+ *  3. table des noms Strong qui diffèrent du catalogue (STRONG_NAME_ALIASES) :
+ *     « Pull Up » retrouve « Traction », si cet exercice est présent ; elle
+ *     passe avant les suffixes, plus généraux (« Seated Row (Cable) » est la
+ *     « Cable Row (Machine) » du catalogue, pas la « Seated Row (Machine) ») ;
+ *  4. égalité après traduction des suffixes de matériel Strong → catalogue
  *     (voir STRONG_SUFFIX_VARIANTS) : « Bench Press (Barbell) » retrouve
  *     « Bench Press (Barre) ».
  *
@@ -342,10 +424,12 @@ export function parseStrongCsv(text) {
  * @returns {Map<string, string|null>} nom importé → id existant suggéré ou null
  */
 export function suggestMatches(exerciseNames, existingExercises) {
-  const byExact = new Map();
-  const byNorm  = new Map();
+  const byExact  = new Map();
+  const byNorm   = new Map();
+  const knownIds = new Set();
   for (const ex of existingExercises) {
     if (!ex || typeof ex.name !== 'string') continue;
+    knownIds.add(ex.id);
     const nameTrim = ex.name.trim();
     if (!byExact.has(nameTrim)) byExact.set(nameTrim, ex.id);
     const norm = normalize(nameTrim);
@@ -362,7 +446,13 @@ export function suggestMatches(exerciseNames, existingExercises) {
     // 2. Normalisé
     if (!id) id = byNorm.get(normalize(name)) ?? null;
 
-    // 3. Traduction des suffixes Strong → seed (en forme normalisée)
+    // 3. Table des noms Strong qui diffèrent du catalogue
+    if (!id) {
+      const alias = STRONG_NAME_ALIASES[normalize(name)];
+      if (alias && knownIds.has(alias)) id = alias;
+    }
+
+    // 4. Traduction des suffixes Strong → seed (en forme normalisée)
     if (!id) {
       const norm = normalize(name);
       outer:

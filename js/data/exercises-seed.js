@@ -6,8 +6,9 @@
  * Règles :
  *  - Un `id` ne change JAMAIS : les séances et les routines s'y réfèrent.
  *  - Le suffixe entre parenthèses désigne le matériel ou la variante, en
- *    français et au singulier : (Barre), (Haltère), (Machine),
- *    (Poids corporel), (Cardio), (Durée)…
+ *    français et au singulier : (Barre), (Haltère), (Machine), (Poulie),
+ *    (Barre guidée), (Kettlebell), (Élastique), (Disque), (Ballon),
+ *    (Poids corporel), (Assisté), (Cardio), (Durée)…
  *  - Toute modification (ajout, renommage, changement de catégorie) doit
  *    s'accompagner d'une incrémentation de EXERCISES_SEED_VERSION : c'est ce
  *    numéro qui déclenche la mise à jour chez les utilisateurs existants.
@@ -22,8 +23,18 @@
  *  1 — catalogue d'origine (suffixes mêlant anglais et français)
  *  2 — suffixes de matériel harmonisés en français : (Barbell) → (Barre),
  *      (Haltères) → (Haltère)
+ *  3 — 210 exercices ajoutés (293 au total) pour approcher le catalogue de
+ *      Strong (environ 290), dont 51 exercices courants du jeu de données
+ *      exercises-dataset ; aucun exercice existant n'est renommé ni retiré.
+ *      Nouveaux suffixes de matériel : (Poulie), (Barre guidée), (Kettlebell),
+ *      (Élastique), (Disque), (Ballon), (Assisté) / (Assistée).
+ *
+ * Les instructions d'exécution ne sont pas dans ce catalogue (elles ne sont
+ * pas recopiées en base) : voir js/data/exercise-instructions.js.
+ * Les noms d'exercice de Strong qui diffèrent d'ici (« Pull Up » → Traction)
+ * sont rapprochés par la table d'équivalence de js/utils/strong-import.js.
  */
-export const EXERCISES_SEED_VERSION = 2;
+export const EXERCISES_SEED_VERSION = 3;
 
 export const EXERCISES_SEED = [
 
@@ -874,4 +885,265 @@ export const EXERCISES_SEED = [
     usageCount: 0,
     createdAt: 0,
   },
+
+  // ─── Ajouts de la version 3 ─────────────────────────────────────────────────
+  //
+  // Écriture compacte [id, nom, catégorie, groupe musculaire] : les autres
+  // champs sont ceux d'une première insertion, comme ci-dessus. Le nom anglais
+  // est celui de Strong chaque fois qu'il existe, pour que l'import Strong le
+  // retrouve (js/utils/strong-import.js), qui traduit les suffixes de matériel
+  // (« (Cable) » → « (Poulie) ») et rapproche les noms qui diffèrent.
+
+  ...[
+
+    // Barre à disques
+    ['ex_overhead_press_barbell', 'Overhead Press (Barre)', 'barbell', 'shoulders'],
+    ['ex_seated_overhead_press_barbell', 'Seated Overhead Press (Barre)', 'barbell', 'shoulders'],
+    ['ex_bench_press_wide_grip_barbell', 'Bench Press - Wide Grip (Barre)', 'barbell', 'chest'],
+    ['ex_floor_press_barbell', 'Floor Press (Barre)', 'barbell', 'chest'],
+    ['ex_box_squat_barbell', 'Box Squat (Barre)', 'barbell', 'legs'],
+    ['ex_overhead_squat_barbell', 'Overhead Squat (Barre)', 'barbell', 'legs'],
+    ['ex_zercher_squat_barbell', 'Zercher Squat (Barre)', 'barbell', 'legs'],
+    ['ex_lunge_barbell', 'Lunge (Barre)', 'barbell', 'legs'],
+    ['ex_stiff_leg_deadlift_barbell', 'Stiff Leg Deadlift (Barre)', 'barbell', 'legs'],
+    ['ex_deficit_deadlift_barbell', 'Deficit Deadlift (Barre)', 'barbell', 'back'],
+    ['ex_rack_pull_barbell', 'Rack Pull (Barre)', 'barbell', 'back'],
+    ['ex_trap_bar_deadlift', 'Trap Bar Deadlift', 'barbell', 'legs'],
+    ['ex_bent_over_row_underhand_barbell', 'Bent Over Row - Underhand (Barre)', 'barbell', 'back'],
+    ['ex_t_bar_row', 'T Bar Row', 'barbell', 'back'],
+    ['ex_shrug_barbell', 'Shrug (Barre)', 'barbell', 'shoulders'],
+    ['ex_front_raise_barbell', 'Front Raise (Barre)', 'barbell', 'shoulders'],
+    ['ex_preacher_curl_barbell', 'Preacher Curl (Barre)', 'barbell', 'biceps'],
+    ['ex_reverse_curl_barbell', 'Reverse Curl (Barre)', 'barbell', 'forearms'],
+    ['ex_wrist_curl_barbell', 'Wrist Curl (Barre)', 'barbell', 'forearms'],
+    ['ex_triceps_extension_barbell', 'Triceps Extension (Barre)', 'barbell', 'triceps'],
+    ['ex_standing_calf_raise_barbell', 'Standing Calf Raise (Barre)', 'barbell', 'legs'],
+    ['ex_thruster_barbell', 'Thruster (Barre)', 'barbell', 'full_body'],
+    ['ex_clean_barbell', 'Clean (Barre)', 'barbell', 'full_body'],
+    ['ex_power_clean', 'Power Clean', 'barbell', 'full_body'],
+    ['ex_hang_clean_barbell', 'Hang Clean (Barre)', 'barbell', 'full_body'],
+    ['ex_clean_and_jerk_barbell', 'Clean and Jerk (Barre)', 'barbell', 'full_body'],
+    ['ex_snatch_barbell', 'Snatch (Barre)', 'barbell', 'full_body'],
+    ['ex_power_snatch_barbell', 'Power Snatch (Barre)', 'barbell', 'full_body'],
+    ['ex_hang_snatch_barbell', 'Hang Snatch (Barre)', 'barbell', 'full_body'],
+    ['ex_split_jerk_barbell', 'Split Jerk (Barre)', 'barbell', 'full_body'],
+    ['ex_sumo_deadlift_high_pull_barbell', 'Sumo Deadlift High Pull (Barre)', 'barbell', 'full_body'],
+
+    // Haltères
+    ['ex_decline_bench_press_dumbbell', 'Decline Bench Press (Haltère)', 'dumbbell', 'chest'],
+    ['ex_incline_chest_fly_dumbbell', 'Incline Chest Fly (Haltère)', 'dumbbell', 'chest'],
+    ['ex_pullover_dumbbell', 'Pullover (Haltère)', 'dumbbell', 'chest'],
+    ['ex_reverse_fly_dumbbell', 'Reverse Fly (Haltère)', 'dumbbell', 'shoulders'],
+    ['ex_shrug_dumbbell', 'Shrug (Haltère)', 'dumbbell', 'shoulders'],
+    ['ex_upright_row_dumbbell', 'Upright Row (Haltère)', 'dumbbell', 'shoulders'],
+    ['ex_incline_row_dumbbell', 'Incline Row (Haltère)', 'dumbbell', 'back'],
+    ['ex_deadlift_dumbbell', 'Deadlift (Haltère)', 'dumbbell', 'back'],
+    ['ex_stiff_leg_deadlift_dumbbell', 'Stiff Leg Deadlift (Haltère)', 'dumbbell', 'legs'],
+    ['ex_squat_dumbbell', 'Squat (Haltère)', 'dumbbell', 'legs'],
+    ['ex_standing_calf_raise_dumbbell', 'Standing Calf Raise (Haltère)', 'dumbbell', 'legs'],
+    ['ex_incline_curl_dumbbell', 'Incline Curl (Haltère)', 'dumbbell', 'biceps'],
+    ['ex_preacher_curl_dumbbell', 'Preacher Curl (Haltère)', 'dumbbell', 'biceps'],
+    ['ex_reverse_curl_dumbbell', 'Reverse Curl (Haltère)', 'dumbbell', 'forearms'],
+    ['ex_seated_palms_up_wrist_curl_dumbbell', 'Seated Palms Up Wrist Curl (Haltère)', 'dumbbell', 'forearms'],
+    ['ex_skullcrusher_dumbbell', 'Skullcrusher (Haltère)', 'dumbbell', 'triceps'],
+    ['ex_side_bend_dumbbell', 'Side Bend (Haltère)', 'dumbbell', 'core'],
+    ['ex_farmers_walk_dumbbell', "Farmer's Walk (Haltère)", 'dumbbell', 'forearms'],
+
+    // Machines
+    ['ex_hack_squat_machine', 'Hack Squat (Machine)', 'machine', 'legs'],
+    ['ex_squat_machine', 'Squat (Machine)', 'machine', 'legs'],
+    ['ex_seated_leg_press_machine', 'Seated Leg Press (Machine)', 'machine', 'legs'],
+    ['ex_standing_calf_raise_machine', 'Standing Calf Raise (Machine)', 'machine', 'legs'],
+    ['ex_seated_calf_raise_machine', 'Seated Calf Raise (Machine)', 'machine', 'legs'],
+    ['ex_calf_press_on_leg_press', 'Calf Press on Leg Press', 'machine', 'legs'],
+    ['ex_hip_adductor_machine', 'Hip Adductor (Machine)', 'machine', 'legs'],
+    ['ex_glute_kickback_machine', 'Glute Kickback (Machine)', 'machine', 'glutes'],
+    ['ex_back_extension_machine', 'Back Extension (Machine)', 'machine', 'back'],
+    ['ex_incline_chest_press_machine', 'Incline Chest Press (Machine)', 'machine', 'chest'],
+    ['ex_iso_lateral_chest_press_machine', 'Iso-Lateral Chest Press (Machine)', 'machine', 'chest'],
+    ['ex_iso_lateral_row_machine', 'Iso-Lateral Row (Machine)', 'machine', 'back'],
+    ['ex_lateral_raise_machine', 'Lateral Raise (Machine)', 'machine', 'shoulders'],
+    ['ex_reverse_fly_machine', 'Reverse Fly (Machine)', 'machine', 'shoulders'],
+    ['ex_shrug_machine', 'Shrug (Machine)', 'machine', 'shoulders'],
+    ['ex_bicep_curl_machine', 'Bicep Curl (Machine)', 'machine', 'biceps'],
+    ['ex_preacher_curl_machine', 'Preacher Curl (Machine)', 'machine', 'biceps'],
+    ['ex_triceps_extension_machine', 'Triceps Extension (Machine)', 'machine', 'triceps'],
+    ['ex_crunch_machine', 'Crunch (Machine)', 'machine', 'core'],
+    ['ex_torso_rotation_machine', 'Torso Rotation (Machine)', 'machine', 'core'],
+
+    // Barre guidée
+    ['ex_squat_smith', 'Squat (Barre guidée)', 'machine', 'legs'],
+    ['ex_bench_press_smith', 'Bench Press (Barre guidée)', 'machine', 'chest'],
+    ['ex_incline_bench_press_smith', 'Incline Bench Press (Barre guidée)', 'machine', 'chest'],
+    ['ex_overhead_press_smith', 'Overhead Press (Barre guidée)', 'machine', 'shoulders'],
+    ['ex_shrug_smith', 'Shrug (Barre guidée)', 'machine', 'shoulders'],
+    ['ex_standing_calf_raise_smith', 'Standing Calf Raise (Barre guidée)', 'machine', 'legs'],
+
+    // Poulie
+    ['ex_cable_crunch', 'Cable Crunch', 'machine', 'core'],
+    ['ex_cable_kickback', 'Cable Kickback', 'machine', 'glutes'],
+    ['ex_cable_pull_through', 'Cable Pull Through', 'machine', 'glutes'],
+    ['ex_cable_twist', 'Cable Twist', 'machine', 'core'],
+    ['ex_lat_pulldown_underhand_cable', 'Lat Pulldown - Underhand (Poulie)', 'machine', 'back'],
+    ['ex_lat_pulldown_wide_grip_cable', 'Lat Pulldown - Wide Grip (Poulie)', 'machine', 'back'],
+    ['ex_seated_wide_grip_row_cable', 'Seated Wide-Grip Row (Poulie)', 'machine', 'back'],
+    ['ex_straight_arm_pulldown_cable', 'Straight Arm Pulldown (Poulie)', 'machine', 'back'],
+    ['ex_lateral_raise_cable', 'Lateral Raise (Poulie)', 'machine', 'shoulders'],
+    ['ex_front_raise_cable', 'Front Raise (Poulie)', 'machine', 'shoulders'],
+    ['ex_reverse_fly_cable', 'Reverse Fly (Poulie)', 'machine', 'shoulders'],
+    ['ex_upright_row_cable', 'Upright Row (Poulie)', 'machine', 'shoulders'],
+    ['ex_hammer_curl_cable', 'Hammer Curl (Poulie)', 'machine', 'biceps'],
+    ['ex_triceps_extension_cable', 'Triceps Extension (Poulie)', 'machine', 'triceps'],
+    ['ex_side_bend_cable', 'Side Bend (Poulie)', 'machine', 'core'],
+
+    // Kettlebell, élastique, disque, autre matériel
+    ['ex_kettlebell_swing', 'Kettlebell Swing', 'machine', 'full_body'],
+    ['ex_kettlebell_turkish_get_up', 'Kettlebell Turkish Get Up', 'machine', 'full_body'],
+    ['ex_goblet_squat_kettlebell', 'Goblet Squat (Kettlebell)', 'machine', 'legs'],
+    ['ex_thruster_kettlebell', 'Thruster (Kettlebell)', 'machine', 'full_body'],
+    ['ex_bent_over_row_band', 'Bent Over Row (Élastique)', 'machine', 'back'],
+    ['ex_chest_press_band', 'Chest Press (Élastique)', 'machine', 'chest'],
+    ['ex_chest_fly_band', 'Chest Fly (Élastique)', 'machine', 'chest'],
+    ['ex_lateral_raise_band', 'Lateral Raise (Élastique)', 'machine', 'shoulders'],
+    ['ex_front_raise_band', 'Front Raise (Élastique)', 'machine', 'shoulders'],
+    ['ex_hammer_curl_band', 'Hammer Curl (Élastique)', 'machine', 'biceps'],
+    ['ex_squat_band', 'Squat (Élastique)', 'machine', 'legs'],
+    ['ex_deadlift_band', 'Deadlift (Élastique)', 'machine', 'back'],
+    ['ex_front_raise_plate', 'Front Raise (Disque)', 'machine', 'shoulders'],
+    ['ex_ball_slams', 'Ball Slams', 'machine', 'full_body'],
+    ['ex_wrist_roller', 'Wrist Roller', 'reps_only', 'forearms'],
+
+    // Poids corporel
+    ['ex_pullup', 'Traction', 'bodyweight', 'back'],
+    ['ex_chinup', 'Traction (Supination)', 'bodyweight', 'back'],
+    ['ex_pullup_assisted', 'Traction (Assistée)', 'assisted_bw', 'back'],
+    ['ex_chinup_assisted', 'Traction supination (Assistée)', 'assisted_bw', 'back'],
+    ['ex_dips_assisted', 'Dips (Assisté)', 'assisted_bw', 'triceps'],
+    ['ex_chest_dip', 'Chest Dip', 'bodyweight', 'chest'],
+    ['ex_muscle_up', 'Muscle Up', 'bodyweight', 'back'],
+    ['ex_inverted_row_bodyweight', 'Inverted Row (Poids corporel)', 'bodyweight', 'back'],
+    ['ex_handstand_push_up', 'Handstand Push Up', 'bodyweight', 'shoulders'],
+    ['ex_pushup_knees', 'Push-up (Genoux)', 'bodyweight', 'chest'],
+    ['ex_pushup_diamond', 'Push-up diamant', 'bodyweight', 'triceps'],
+    ['ex_pistol_squat', 'Pistol Squat', 'bodyweight', 'legs'],
+    ['ex_jump_squat', 'Jump Squat', 'bodyweight', 'legs'],
+    ['ex_step_up', 'Step-up', 'bodyweight', 'legs'],
+    ['ex_glute_ham_raise', 'Glute Ham Raise', 'bodyweight', 'legs'],
+    ['ex_nordic_curl', 'Nordic Curl', 'bodyweight', 'legs'],
+    ['ex_back_extension', 'Back Extension', 'bodyweight', 'back'],
+    ['ex_superman', 'Superman', 'bodyweight', 'back'],
+    ['ex_hip_thrust_bodyweight', 'Hip Thrust (Poids corporel)', 'bodyweight', 'glutes'],
+    ['ex_glute_bridge', 'Glute Bridge', 'bodyweight', 'glutes'],
+    ['ex_single_leg_bridge', 'Single Leg Bridge', 'bodyweight', 'glutes'],
+    ['ex_standing_calf_raise_bodyweight', 'Standing Calf Raise (Poids corporel)', 'bodyweight', 'legs'],
+    ['ex_sit_up', 'Sit Up', 'bodyweight', 'core'],
+    ['ex_decline_crunch', 'Decline Crunch', 'bodyweight', 'core'],
+    ['ex_reverse_crunch', 'Reverse Crunch', 'bodyweight', 'core'],
+    ['ex_oblique_crunch', 'Oblique Crunch', 'bodyweight', 'core'],
+    ['ex_russian_twist', 'Russian Twist', 'bodyweight', 'core'],
+    ['ex_hanging_leg_raise', 'Hanging Leg Raise', 'bodyweight', 'core'],
+    ['ex_hanging_knee_raise', 'Hanging Knee Raise', 'bodyweight', 'core'],
+    ['ex_knee_raise_captains_chair', "Knee Raise (Captain's Chair)", 'bodyweight', 'core'],
+    ['ex_toes_to_bar', 'Toes To Bar', 'bodyweight', 'core'],
+    ['ex_v_up', 'V Up', 'bodyweight', 'core'],
+
+    // Répétitions seules
+    ['ex_box_jump', 'Box Jump', 'reps_only', 'legs'],
+    ['ex_jumping_jack', 'Jumping Jack', 'reps_only', 'full_body'],
+
+    // Cardio
+    ['ex_running_cardio', 'Course à pied (Cardio)', 'cardio', 'cardio'],
+    ['ex_walking_cardio', 'Marche (Cardio)', 'cardio', 'cardio'],
+    ['ex_hiking_cardio', 'Randonnée (Cardio)', 'cardio', 'cardio'],
+    ['ex_cycling_cardio', 'Vélo (Cardio)', 'cardio', 'cardio'],
+    ['ex_swimming_cardio', 'Natation (Cardio)', 'cardio', 'cardio'],
+    ['ex_stair_climber_cardio', 'Stepper (Cardio)', 'cardio', 'cardio'],
+    ['ex_air_bike_cardio', 'Air Bike (Cardio)', 'cardio', 'cardio'],
+    ['ex_ski_erg_cardio', 'SkiErg (Cardio)', 'cardio', 'cardio'],
+    ['ex_skiing_cardio', 'Ski (Cardio)', 'cardio', 'cardio'],
+    ['ex_skating_cardio', 'Patinage (Cardio)', 'cardio', 'cardio'],
+    ['ex_climbing_cardio', 'Escalade (Cardio)', 'cardio', 'cardio'],
+
+    // Durée
+    ['ex_reverse_plank_duration', 'Planche inversée (Durée)', 'duration', 'core'],
+    ['ex_hollow_hold_duration', 'Hollow Hold (Durée)', 'duration', 'core'],
+    ['ex_l_sit_duration', 'L-Sit (Durée)', 'duration', 'core'],
+    ['ex_wall_sit_duration', 'Chaise (Durée)', 'duration', 'legs'],
+    ['ex_dead_hang_duration', 'Suspension à la barre (Durée)', 'duration', 'forearms'],
+    ['ex_battle_ropes', 'Battle Ropes', 'duration', 'full_body'],
+    ['ex_stretching_duration', 'Étirements (Durée)', 'duration', 'other'],
+    ['ex_yoga_duration', 'Yoga (Durée)', 'duration', 'other'],
+    ['ex_aerobics_duration', 'Aérobic (Durée)', 'duration', 'cardio'],
+
+    // ── Exercices courants du jeu de données exercises-dataset ──
+    // Choisis parmi les exercices de ce jeu de données (licence MIT, voir
+    // js/data/LICENCE-exercises-dataset.txt), dont ils reçoivent les
+    // instructions. Nom de Strong quand il en a un.
+
+    // Barre à disques
+    ['ex_glute_bridge_barbell', 'Glute Bridge (Barre)', 'barbell', 'glutes'],
+    ['ex_reverse_lunge_barbell', 'Reverse Lunge (Barre)', 'barbell', 'legs'],
+    ['ex_step_up_barbell', 'Step-up (Barre)', 'barbell', 'legs'],
+    ['ex_reverse_wrist_curl_barbell', 'Reverse Wrist Curl (Barre)', 'barbell', 'forearms'],
+    ['ex_drag_curl_barbell', 'Drag Curl (Barre)', 'barbell', 'biceps'],
+    ['ex_spider_curl_barbell', 'Spider Curl (Barre)', 'barbell', 'biceps'],
+    ['ex_pullover_barbell', 'Pullover (Barre)', 'barbell', 'back'],
+    ['ex_seated_calf_raise_barbell', 'Seated Calf Raise (Barre)', 'barbell', 'legs'],
+    ['ex_clean_and_press_barbell', 'Clean and Press (Barre)', 'barbell', 'full_body'],
+
+    // Haltères
+    ['ex_seated_overhead_press_dumbbell', 'Seated Overhead Press (Haltère)', 'dumbbell', 'shoulders'],
+    ['ex_push_press_dumbbell', 'Push Press (Haltère)', 'dumbbell', 'shoulders'],
+    ['ex_reverse_lunge_dumbbell', 'Reverse Lunge (Haltère)', 'dumbbell', 'legs'],
+    ['ex_step_up_dumbbell', 'Step-up (Haltère)', 'dumbbell', 'legs'],
+    ['ex_single_leg_deadlift_dumbbell', 'Single Leg Deadlift (Haltère)', 'dumbbell', 'legs'],
+    ['ex_seated_calf_raise_dumbbell', 'Seated Calf Raise (Haltère)', 'dumbbell', 'legs'],
+    ['ex_incline_hammer_curl_dumbbell', 'Incline Hammer Curl (Haltère)', 'dumbbell', 'biceps'],
+    ['ex_reverse_wrist_curl_dumbbell', 'Reverse Wrist Curl (Haltère)', 'dumbbell', 'forearms'],
+    ['ex_one_arm_snatch_dumbbell', 'One Arm Snatch (Haltère)', 'dumbbell', 'full_body'],
+
+    // Poulie
+    ['ex_bench_press_cable', 'Bench Press (Poulie)', 'machine', 'chest'],
+    ['ex_overhead_press_cable', 'Overhead Press (Poulie)', 'machine', 'shoulders'],
+    ['ex_lat_pulldown_single_arm_cable', 'Lat Pulldown - Single Arm (Poulie)', 'machine', 'back'],
+    ['ex_lat_pulldown_close_grip_cable', 'Lat Pulldown - Close Grip (Poulie)', 'machine', 'back'],
+    ['ex_shrug_cable', 'Shrug (Poulie)', 'machine', 'shoulders'],
+    ['ex_external_rotation_cable', 'External Rotation (Poulie)', 'machine', 'shoulders'],
+    ['ex_overhead_curl_cable', 'Overhead Curl (Poulie)', 'machine', 'biceps'],
+    ['ex_preacher_curl_cable', 'Preacher Curl (Poulie)', 'machine', 'biceps'],
+
+    // Machine et barre guidée
+    ['ex_high_row_machine', 'High Row (Machine)', 'machine', 'back'],
+    ['ex_reverse_hyperextension_machine', 'Reverse Hyperextension (Machine)', 'machine', 'glutes'],
+    ['ex_seated_dip_machine', 'Seated Dip (Machine)', 'machine', 'triceps'],
+    ['ex_deadlift_smith', 'Deadlift (Barre guidée)', 'machine', 'back'],
+    ['ex_decline_bench_press_smith', 'Decline Bench Press (Barre guidée)', 'machine', 'chest'],
+    ['ex_close_grip_bench_press_smith', 'Close Grip Bench Press (Barre guidée)', 'machine', 'triceps'],
+    ['ex_bent_over_row_smith', 'Bent Over Row (Barre guidée)', 'machine', 'back'],
+    ['ex_upright_row_smith', 'Upright Row (Barre guidée)', 'machine', 'shoulders'],
+
+    // Kettlebell
+    ['ex_front_squat_kettlebell', 'Front Squat (Kettlebell)', 'machine', 'legs'],
+    ['ex_clean_kettlebell', 'Clean (Kettlebell)', 'machine', 'full_body'],
+    ['ex_military_press_kettlebell', 'Military Press (Kettlebell)', 'machine', 'shoulders'],
+    ['ex_one_arm_row_kettlebell', 'One Arm Row (Kettlebell)', 'machine', 'back'],
+    ['ex_one_arm_snatch_kettlebell', 'One Arm Snatch (Kettlebell)', 'machine', 'full_body'],
+    ['ex_sumo_high_pull_kettlebell', 'Sumo High Pull (Kettlebell)', 'machine', 'full_body'],
+    ['ex_windmill_kettlebell', 'Windmill (Kettlebell)', 'machine', 'core'],
+
+    // Poids du corps
+    ['ex_chest_dip_assisted', 'Chest Dip (Assisté)', 'assisted_bw', 'chest'],
+    ['ex_close_grip_pushup', 'Push-up (Prise serrée)', 'bodyweight', 'triceps'],
+    ['ex_split_squat_bodyweight', 'Split Squat (Poids corporel)', 'bodyweight', 'legs'],
+    ['ex_walking_lunge_bodyweight', 'Walking Lunge (Poids corporel)', 'bodyweight', 'legs'],
+    ['ex_sissy_squat', 'Sissy Squat', 'bodyweight', 'legs'],
+    ['ex_cross_body_crunch', 'Cross Body Crunch', 'bodyweight', 'core'],
+    ['ex_jackknife_sit_up', 'Jackknife Sit Up', 'bodyweight', 'core'],
+    ['ex_crunch_stability_ball', 'Crunch (Ballon)', 'bodyweight', 'core'],
+    ['ex_dead_bug', 'Dead Bug', 'reps_only', 'core'],
+    ['ex_flutter_kicks', 'Flutter Kicks', 'reps_only', 'core'],
+  ].map(([id, name, category, muscleGroup]) => ({
+    id, name, category, muscleGroup,
+    isCustom: false, isArchived: false, usageCount: 0, createdAt: 0,
+  })),
 ];

@@ -3,26 +3,44 @@
 // =============================================================================
 //
 // Trois vues dans le même conteneur :
-//   'list'   — séances groupées par mois (tirer pour rafraîchir, appui long
-//              pour supprimer) ;
-//   'detail' — une séance : stats, exercices, séries ;
-//   'edit'   — correction d'une séance terminée (nom, début, durée, séries,
-//              notes), enregistrée explicitement.
+//   'list'   — les séances, sous deux présentations au choix (boutons de
+//              l'en-tête) : la liste groupée par mois, ou le calendrier (un
+//              mois à la fois, jours d'entraînement marqués, un tap sur un
+//              jour montre ses séances). Recherche (nom de séance ou
+//              d'exercice) et filtre par exercice s'appliquent aux deux.
+//              Tirer pour rafraîchir ; appui long sur une carte pour supprimer.
+//   'detail' — une séance : stats, exercices, séries ; refaire, partager,
+//              modifier, supprimer ;
+//   'edit'   — correction d'une séance terminée (nom, début, durée, exercices,
+//              séries, notes), enregistrée explicitement.
 //
 // Détail et éditeur sont des sous-vues : chacune ouvre une couche de
 // js/back.js, « retour » les referme l'une après l'autre.
 //
+// Route `#historique/<idDeSéance>` : ouvre directement le détail de cette
+// séance (lien depuis la fiche d'un exercice : `navigate('historique', id)`).
+// Ce détail n'a pas de liste « dessous » : « retour » — bouton matériel ou
+// flèche à l'écran — ramène à l'écran d'où l'on vient. Identifiant inconnu
+// (séance supprimée depuis) : la liste s'affiche, avec un message.
+//
 // Toute suppression ou modification passe par recomputeDerived() : records,
-// volumes et compteurs d'utilisation dépendent de l'historique entier.
+// volumes et compteurs d'utilisation dépendent de l'historique entier. Le
+// `lastUsedAt` de la routine d'origine est recalculé de la même façon.
+//
+// Premier jour de la semaine du calendrier : `profile.settings.firstDayOfWeek`
+// (1 = lundi, valeur par défaut ; 0 = dimanche).
 
 import { t, tn, getLocale } from '../i18n.js';
-import { dbGetAllSessions, dbGetAllExercises, dbPutSession, dbDelete } from '../db.js';
+import {
+  dbGetAllSessions, dbGetAllExercises, dbGetProfile, dbPutSession, dbDelete, dbTransaction,
+} from '../db.js';
 import { getState } from '../store.js';
 import { navigate, getCurrentRoute } from '../router.js';
-import { openPageLayer } from '../back.js';
+import { openPageLayer, afterBackSettled } from '../back.js';
 import { showToast } from '../components/toast.js';
 import { confirmDialog } from '../components/dialog.js';
 import { openSetTypeMenu } from '../components/set-type-menu.js';
+import { openExercisePicker } from '../components/exercise-picker.js';
 import { recomputeDerived } from '../utils/stats.js';
 import {
   formatDuration,
@@ -34,6 +52,7 @@ import {
   formatNumber,
   toDateInputValue,
   fromDateInputValue,
+  normalize,
   escapeHtml,
 } from '../utils/helpers.js';
 
@@ -52,6 +71,14 @@ const CARD_MAX_EXERCISES = 4;
  */
 let _resumeSessionId = null;
 
+/**
+ * Présentation choisie, gardée tant que l'appli reste ouverte : la page est
+ * recréée à chaque changement d'onglet, et retrouver la liste alors qu'on
+ * venait de passer au calendrier serait déroutant.
+ * `month` : mois affiché par le calendrier ({ year, month }), null = mois courant.
+ */
+const _listPrefs = { mode: 'list', month: null };
+
 /** Abréviation du type de série (une série normale porte son numéro ou « N »). */
 function setTypeAbbr(type, fallback = 'N') {
   if (type === 'warmup')  return 'W';
@@ -59,6 +86,13 @@ function setTypeAbbr(type, fallback = 'N') {
   if (type === 'failure') return 'F';
   return fallback;
 }
+
+/** Libellés des types de série autres que « normale » (texte partagé). */
+const SET_TYPE_LABEL = {
+  warmup:  'session.set_type_warmup',
+  drop:    'session.set_type_drop',
+  failure: 'session.set_type_failure',
+};
 
 /**
  * Série à durée (ex. gainage importé de Strong) : ni poids ni répétitions,
@@ -75,10 +109,92 @@ function formatClock(timestamp) {
 
 const pad2 = (n) => String(n).padStart(2, '0');
 
+const capitalize = (str) => str.charAt(0).toUpperCase() + str.slice(1);
+
+/** Fin d'une séance (ms) : celle enregistrée, sinon début + durée. */
+function sessionEnd(session) {
+  if (Number.isFinite(session?.endTime)) return session.endTime;
+  return (Number(session?.startTime) || 0) + (Number(session?.duration) || 0) * 1000;
+}
+
+/**
+ * Recalcule le `lastUsedAt` de routines d'après les séances qui restent en
+ * base : la fin de la plus récente séance issue de la routine, ou null s'il
+ * n'y en a plus. À appeler après la suppression d'une séance ou le changement
+ * de sa date — l'écran de séance ne pose cette valeur qu'à la fin d'une séance.
+ *
+ * Lecture et écriture dans une seule transaction ; une routine supprimée
+ * depuis est ignorée, et rien n'est écrit si la valeur est déjà juste.
+ *
+ * @param {(string|null|undefined)[]} routineIds
+ * @returns {Promise<void>}
+ */
+async function refreshRoutinesLastUsed(routineIds) {
+  const ids = [...new Set(routineIds.filter(Boolean))];
+  if (ids.length === 0) return;
+
+  await dbTransaction(['sessions', 'routines'], 'readwrite', (tx) => {
+    const byRoutine = tx.objectStore('sessions').index('routineId');
+    const routines  = tx.objectStore('routines');
+
+    for (const id of ids) {
+      const routineReq = routines.get(id);
+      routineReq.onsuccess = () => {
+        const routine = routineReq.result;
+        if (!routine) return;
+
+        const sessionsReq = byRoutine.getAll(id);
+        sessionsReq.onsuccess = () => {
+          let last = null;
+          for (const session of sessionsReq.result) {
+            const end = sessionEnd(session);
+            if (end > 0 && (last === null || end > last)) last = end;
+          }
+          if ((routine.lastUsedAt ?? null) !== last) routines.put({ ...routine, lastUsedAt: last });
+        };
+      };
+    }
+  });
+}
+
+/**
+ * Copie un texte dans le presse-papiers.
+ * @returns {Promise<boolean>} false si aucun moyen n'a fonctionné
+ */
+async function copyText(text) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Permission refusée ou contexte non sécurisé : on tente l'ancienne méthode
+  }
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    area.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** Série vide et cochée : point de départ d'une série ou d'un exercice ajouté. */
+const blankSet = (values = {}) => ({
+  src: null, type: 'normal', weight: '', reps: '', completed: true, ...values,
+});
+
 /**
  * Copie de travail d'une séance pour l'éditeur. Les champs gardent le texte
- * saisi (chaînes) ; `src` pointe sur la série d'origine, dont les autres
- * champs (isPR, duration…) seront repris à l'enregistrement.
+ * saisi (chaînes) ; `src` pointe sur l'exercice ou la série d'origine, dont
+ * les autres champs (isPR, duration…) seront repris à l'enregistrement
+ * (null : ajouté dans l'éditeur).
  *
  * Les lignes de minuteur (`type: 'timer'`) ne sont pas modifiables : elles
  * restent dans la liste, à leur place, marquées `hidden`, et sont réécrites
@@ -94,7 +210,10 @@ function makeDraft(session) {
     hours:   String(Math.floor(duration / 3600)),
     minutes: String(Math.floor((duration % 3600) / 60)),
     exercises: (session.exercises || []).map(ex => ({
-      note: String(ex?.note ?? ''),
+      src:          ex ?? null,
+      exerciseId:   ex?.exerciseId ?? null,
+      exerciseName: String(ex?.exerciseName ?? ''),
+      note:         String(ex?.note ?? ''),
       sets: (ex?.sets || []).map(set => (!set || set.type === 'timer')
         ? { hidden: true, src: set }
         : {
@@ -118,13 +237,26 @@ function parseAmount(str, { integer = false } = {}) {
   return n;
 }
 
+/** Icône « calendrier » (absente du sous-ensemble Font Awesome embarqué). */
+const CALENDAR_ICON = `
+  <svg class="hist-switch__svg" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor"
+       stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>
+  </svg>`;
+
 // =============================================================================
 // Page
 // =============================================================================
 
 export default class HistoriquePage {
-  constructor(container) {
+  /**
+   * @param {HTMLElement} container
+   * @param {{ id?: string|null }} [params] - `id` : séance à ouvrir d'emblée
+   *   (route `#historique/<id>`)
+   */
+  constructor(container, params = {}) {
     this.container = container;
+    this._routeSessionId = params?.id ?? null;
 
     // État
     this._view            = 'list';   // 'list' | 'detail' | 'edit'
@@ -133,8 +265,18 @@ export default class HistoriquePage {
     this._selectedSession = null;
     this._destroyed       = false;
 
+    // Liste : présentation, recherche, filtre, calendrier
+    this._mode           = _listPrefs.mode;   // 'list' | 'calendar'
+    this._query          = '';
+    this._exerciseFilter = null;              // id d'exercice, ou null
+    this._haystacks      = new Map();         // id de séance → texte cherché (normalisé)
+    this._firstDay       = 1;                 // 1 = lundi, 0 = dimanche
+    this._calMonth       = _listPrefs.month;  // { year, month } ; null = mois courant
+    this._calDay         = null;              // jour sélectionné « AAAA-MM-JJ », ou null
+
     // Sous-vues : couches « retour » et défilement de la vue quittée
     this._detailLayer  = null;
+    this._rootDetail   = false;  // détail ouvert par la route #historique/<id>
     this._editLayer    = null;
     this._listScroll   = 0;
     this._detailScroll = 0;
@@ -163,6 +305,17 @@ export default class HistoriquePage {
 
   async render() {
     await this._loadData();
+
+    // #historique/<id> : le détail de cette séance, directement
+    if (this._routeSessionId) {
+      _resumeSessionId = null;
+      const target = this._sessions.find(s => s.id === this._routeSessionId);
+      if (target) {
+        this._openDetail(target, { root: true });
+        return;
+      }
+      showToast(t('history.not_found'), 'error');
+    }
 
     const resumeId = _resumeSessionId;
     _resumeSessionId = null;
@@ -210,13 +363,18 @@ export default class HistoriquePage {
   // ---------------------------------------------------------------------------
 
   async _loadData() {
-    const [sessions, exercises] = await Promise.all([
+    const [sessions, exercises, profile] = await Promise.all([
       dbGetAllSessions(),
       dbGetAllExercises().catch(() => []),
+      dbGetProfile().catch(() => null),
     ]);
     // Plus récentes d'abord
     this._sessions  = sessions.sort((a, b) => b.startTime - a.startTime);
     this._exercises = new Map(exercises.map(e => [e.id, e]));
+    this._haystacks.clear();
+
+    // Réglage absent des profils existants (et pas encore exposé) : lundi.
+    this._firstDay = Number(profile?.settings?.firstDayOfWeek) === 0 ? 0 : 1;
   }
 
   /**
@@ -228,6 +386,55 @@ export default class HistoriquePage {
   }
 
   // ---------------------------------------------------------------------------
+  // Recherche et filtre
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Texte dans lequel la recherche cherche, pour une séance : son nom et ceux
+   * de ses exercices (nom actuel ET copie gardée dans la séance, pour qu'un
+   * exercice renommé se retrouve sous ses deux noms). Sans accents ni majuscules.
+   */
+  _haystack(session) {
+    let text = this._haystacks.get(session.id);
+    if (text === undefined) {
+      const parts = [session.name];
+      for (const ex of (session.exercises || [])) {
+        parts.push(this._exercises.get(ex?.exerciseId)?.name, ex?.exerciseName);
+      }
+      text = normalize(parts.filter(Boolean).join(' \n '));
+      this._haystacks.set(session.id, text);
+    }
+    return text;
+  }
+
+  _hasFilters() {
+    return this._query.trim() !== '' || this._exerciseFilter !== null;
+  }
+
+  /** Séances retenues par la recherche (tous les mots saisis) et le filtre d'exercice. */
+  _filteredSessions() {
+    const tokens = normalize(this._query).split(/\s+/).filter(Boolean);
+    const exId   = this._exerciseFilter;
+    if (tokens.length === 0 && exId === null) return this._sessions;
+
+    return this._sessions.filter(session => {
+      if (exId !== null && !(session.exercises || []).some(ex => ex?.exerciseId === exId)) return false;
+      if (tokens.length === 0) return true;
+      const text = this._haystack(session);
+      return tokens.every(tk => text.includes(tk));
+    });
+  }
+
+  /** Exercices (encore existants) présents dans au moins une séance. */
+  _exercisesInHistory() {
+    const ids = new Set();
+    for (const session of this._sessions) {
+      for (const ex of (session.exercises || [])) ids.add(ex?.exerciseId);
+    }
+    return [...this._exercises.values()].filter(ex => ids.has(ex.id));
+  }
+
+  // ---------------------------------------------------------------------------
   // VUE LISTE
   // ---------------------------------------------------------------------------
 
@@ -236,15 +443,15 @@ export default class HistoriquePage {
     this._view            = 'list';
     this._selectedSession = null;
     this._detailLayer     = null;
+    this._rootDetail      = false;
     this._renderList();
     this.container.scrollTop = this._listScroll;
   }
 
   _renderList() {
-    const sessions = this._sessions;
     this._removePullToRefresh();
 
-    if (sessions.length === 0) {
+    if (this._sessions.length === 0) {
       this.container.innerHTML = `
         <div class="page">
           <div class="page-header">
@@ -255,6 +462,97 @@ export default class HistoriquePage {
             <p class="empty-state__title">${t('history.empty')}</p>
             <p class="empty-state__text">${t('history.empty_sub')}</p>
           </div>
+        </div>`;
+      return;
+    }
+
+    const modeBtn = (mode, icon, label) => `
+      <button type="button" class="hist-switch__btn${this._mode === mode ? ' hist-switch__btn--active' : ''}"
+              data-mode="${mode}" aria-pressed="${this._mode === mode}" aria-label="${escapeHtml(t(label))}">
+        ${icon}
+      </button>`;
+
+    const filterName = this._exerciseFilter !== null
+      ? (this._exercises.get(this._exerciseFilter)?.name ?? '?')
+      : null;
+    const filterChipHtml = filterName !== null
+      ? `<div class="hist-filter-row">
+           <button type="button" class="hist-filter-chip" id="hist-filter-clear"
+                   aria-label="${escapeHtml(t('history.filter_remove', { name: filterName }))}">
+             <i class="fa-solid fa-dumbbell" aria-hidden="true"></i>
+             <span class="hist-filter-chip__name">${escapeHtml(filterName)}</span>
+             <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+           </button>
+         </div>`
+      : '';
+
+    this.container.innerHTML = `
+      <div class="page">
+        <div id="ptr-indicator" class="ptr-indicator">
+          <i class="fa-solid fa-arrow-down ptr-indicator__icon" aria-hidden="true"></i>
+        </div>
+        <div class="page-header hist-header">
+          <h1 class="page-title">${t('history.title')}</h1>
+          <div class="hist-switch" role="group" aria-label="${escapeHtml(t('history.view_label'))}">
+            ${modeBtn('list', '<i class="fa-solid fa-list" aria-hidden="true"></i>', 'history.view_list')}
+            ${modeBtn('calendar', CALENDAR_ICON, 'history.view_calendar')}
+          </div>
+        </div>
+
+        <div class="hist-tools">
+          <div class="hist-search">
+            <i class="fa-solid fa-magnifying-glass hist-search__icon" aria-hidden="true"></i>
+            <input class="hist-search__input" id="hist-search" type="search" autocomplete="off"
+                   enterkeyhint="search" spellcheck="false"
+                   placeholder="${escapeHtml(t('history.search_ph'))}"
+                   aria-label="${escapeHtml(t('history.search_ph'))}"
+                   value="${escapeHtml(this._query)}">
+            <button type="button" class="hist-search__clear" id="hist-search-clear"
+                    aria-label="${escapeHtml(t('history.search_clear'))}"${this._query ? '' : ' hidden'}>
+              <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
+          </div>
+          <button type="button" class="hist-filter-btn${filterName !== null ? ' hist-filter-btn--active' : ''}"
+                  id="hist-filter-btn" aria-label="${escapeHtml(t('history.filter_exercise'))}">
+            <i class="fa-solid fa-sliders" aria-hidden="true"></i>
+          </button>
+        </div>
+        ${filterChipHtml}
+
+        <div id="hist-results"></div>
+      </div>`;
+
+    this._renderResults();
+    this._bindListEvents();
+  }
+
+  /**
+   * (Re)dessine ce qui dépend de la recherche, du filtre et de la
+   * présentation — et rien d'autre : le champ de recherche garde le focus et
+   * le curseur pendant la frappe.
+   */
+  _renderResults() {
+    const box = this.container.querySelector('#hist-results');
+    if (!box) return;
+
+    const sessions = this._filteredSessions();
+    const foundHtml = this._hasFilters()
+      ? `<p class="hist-found" role="status">${escapeHtml(tn('history.found', sessions.length))}</p>`
+      : '';
+
+    if (this._mode === 'calendar') {
+      box.innerHTML = foundHtml + this._calendarHtml(sessions);
+      return;
+    }
+
+    if (sessions.length === 0) {
+      box.innerHTML = `
+        <div class="empty-state hist-noresult">
+          <i class="fa-solid fa-magnifying-glass empty-state__icon" aria-hidden="true"></i>
+          <p class="empty-state__title">${t('history.no_result')}</p>
+          <button type="button" class="btn btn--secondary" data-action="clear-filters">
+            ${t('history.clear_filters')}
+          </button>
         </div>`;
       return;
     }
@@ -275,20 +573,7 @@ export default class HistoriquePage {
         </section>`;
     }
 
-    this.container.innerHTML = `
-      <div class="page">
-        <div id="ptr-indicator" class="ptr-indicator">
-          <i class="fa-solid fa-arrow-down ptr-indicator__icon" aria-hidden="true"></i>
-        </div>
-        <div class="page-header">
-          <h1 class="page-title">${t('history.title')}</h1>
-        </div>
-        <div class="hist-list">
-          ${sectionsHtml}
-        </div>
-      </div>`;
-
-    this._bindListEvents();
+    box.innerHTML = `${foundHtml}<div class="hist-list">${sectionsHtml}</div>`;
   }
 
   /**
@@ -356,17 +641,179 @@ export default class HistoriquePage {
   }
 
   // ---------------------------------------------------------------------------
+  // Calendrier
+  // ---------------------------------------------------------------------------
+
+  /** Mois affiché par le calendrier ({ year, month }) ; par défaut le mois courant. */
+  _currentCalMonth() {
+    if (!this._calMonth) {
+      const now = new Date();
+      this._calMonth = { year: now.getFullYear(), month: now.getMonth() };
+    }
+    return this._calMonth;
+  }
+
+  /** Change le mois affiché (et le retient pour le prochain passage sur l'onglet). */
+  _setCalMonth(year, month) {
+    const d = new Date(year, month, 1);   // normalise (mois 12 → janvier suivant)
+    this._calMonth = { year: d.getFullYear(), month: d.getMonth() };
+    _listPrefs.month = this._calMonth;
+    this._calDay = null;
+  }
+
+  /**
+   * Bornes de la navigation, en mois comptés depuis l'an 0 : de la plus
+   * ancienne séance au mois courant (rien à voir avant ni après).
+   */
+  _calBounds() {
+    const idx = (d) => d.getFullYear() * 12 + d.getMonth();
+    const now = idx(new Date());
+    let min = now;
+    let max = now;
+    for (const s of this._sessions) {
+      const i = idx(new Date(s.startTime));
+      if (i < min) min = i;
+      if (i > max) max = i;
+    }
+    return { min, max, now };
+  }
+
+  /**
+   * Calendrier du mois : grille des jours (jours d'entraînement marqués,
+   * aujourd'hui cerclé), total du mois, puis les séances du jour choisi — ou
+   * celles du mois tant qu'aucun jour n'est choisi.
+   * @param {object[]} sessions - séances retenues par la recherche et le filtre
+   */
+  _calendarHtml(sessions) {
+    const { year, month } = this._currentCalMonth();
+    const bounds   = this._calBounds();
+    const monthIdx = year * 12 + month;
+    const first    = new Date(year, month, 1);
+    const days     = new Date(year, month + 1, 0).getDate();
+    const todayKey = toDateInputValue();
+
+    // Séances du mois, par jour
+    const byDay = new Map();
+    const monthSessions = [];
+    for (const s of sessions) {
+      const d = new Date(s.startTime);
+      if (d.getFullYear() !== year || d.getMonth() !== month) continue;
+      monthSessions.push(s);
+      const key = toDateInputValue(s.startTime);
+      if (!byDay.has(key)) byDay.set(key, []);
+      byDay.get(key).push(s);
+    }
+    if (this._calDay && !byDay.has(this._calDay)) this._calDay = null;
+
+    // En-têtes des jours, à partir du premier jour de la semaine réglé.
+    // (Le 7 janvier 2024 est un dimanche : + n donne le jour n de la semaine.)
+    const weekdayFmt = new Intl.DateTimeFormat(getLocale(), { weekday: 'short' });
+    let weekdaysHtml = '';
+    for (let i = 0; i < 7; i++) {
+      const label = weekdayFmt.format(new Date(2024, 0, 7 + ((this._firstDay + i) % 7))).replace(/\.$/, '');
+      weekdaysHtml += `<span class="hist-cal__weekday">${escapeHtml(label)}</span>`;
+    }
+
+    // Cases vides avant le 1er, puis les jours
+    const lead = (first.getDay() - this._firstDay + 7) % 7;
+    let cellsHtml = '<span class="hist-cal__blank"></span>'.repeat(lead);
+    for (let day = 1; day <= days; day++) {
+      const ts      = new Date(year, month, day).getTime();
+      const key     = toDateInputValue(ts);
+      const list    = byDay.get(key);
+      const isToday = key === todayKey;
+      const classes = ['hist-cal__day'];
+      if (isToday) classes.push('hist-cal__day--today');
+
+      if (!list) {
+        // Jour sans séance : simple repère, rien à ouvrir
+        cellsHtml += `
+          <span class="${classes.join(' ')}"${isToday ? ' aria-current="date"' : ''}>
+            <span class="hist-cal__num">${day}</span>
+          </span>`;
+        continue;
+      }
+
+      classes.push('hist-cal__day--has');
+      const selected = this._calDay === key;
+      if (selected) classes.push('hist-cal__day--selected');
+      const label = `${formatDate(ts)}, ${tn('history.month_count', list.length)}`;
+      cellsHtml += `
+        <button type="button" class="${classes.join(' ')}" data-day="${key}"
+                aria-pressed="${selected}"${isToday ? ' aria-current="date"' : ''}
+                aria-label="${escapeHtml(label)}">
+          <span class="hist-cal__num">${day}</span>
+          ${list.length > 1 ? `<span class="hist-cal__count" aria-hidden="true">${list.length}</span>` : ''}
+        </button>`;
+    }
+
+    // Total du mois
+    let summaryHtml;
+    if (monthSessions.length === 0) {
+      summaryHtml = `<p class="hist-cal__summary hist-cal__summary--empty">${t('history.cal_empty_month')}</p>`;
+    } else {
+      const duration = monthSessions.reduce((sum, s) => sum + (Number(s.duration) || 0), 0);
+      const volume   = monthSessions.reduce((sum, s) => sum + (Number(s.totalVolume) || 0), 0);
+      const parts = [tn('history.month_count', monthSessions.length), formatDuration(duration)];
+      if (volume > 0) parts.push(formatWeight(volume));
+      summaryHtml = `<p class="hist-cal__summary">${parts.map(escapeHtml).join(' · ')}</p>`;
+    }
+
+    // Séances du jour choisi, sinon du mois
+    const shown = this._calDay ? byDay.get(this._calDay) : monthSessions;
+    const dayTitleHtml = this._calDay
+      ? `<h3 class="hist-cal__day-title">${escapeHtml(capitalize(formatDate(fromDateInputValue(this._calDay))))}</h3>`
+      : '';
+
+    const atNow = monthIdx === bounds.now;
+    return `
+      <div class="hist-cal" data-month="${year}-${pad2(month + 1)}">
+        <div class="hist-cal__nav">
+          <button type="button" class="icon-btn hist-cal__nav-btn" data-cal="prev"
+                  aria-label="${escapeHtml(t('history.cal_prev'))}"${monthIdx <= bounds.min ? ' disabled' : ''}>
+            <i class="fa-solid fa-chevron-left" aria-hidden="true"></i>
+          </button>
+          <h2 class="hist-cal__title" aria-live="polite">${escapeHtml(formatMonthYear(first.getTime()))}</h2>
+          ${atNow ? '' : `
+          <button type="button" class="hist-cal__today-btn" data-cal="today">${t('history.cal_today')}</button>`}
+          <button type="button" class="icon-btn hist-cal__nav-btn" data-cal="next"
+                  aria-label="${escapeHtml(t('history.cal_next'))}"${monthIdx >= bounds.max ? ' disabled' : ''}>
+            <i class="fa-solid fa-chevron-right" aria-hidden="true"></i>
+          </button>
+        </div>
+        <div class="hist-cal__weekdays" aria-hidden="true">${weekdaysHtml}</div>
+        <div class="hist-cal__grid">${cellsHtml}</div>
+      </div>
+      ${summaryHtml}
+      ${dayTitleHtml}
+      <div class="hist-cal__sessions">
+        ${(shown || []).map(s => this._sessionCardHtml(s)).join('')}
+      </div>`;
+  }
+
+  // ---------------------------------------------------------------------------
   // Liste : événements (délégation + appui long)
   // ---------------------------------------------------------------------------
 
   _bindListEvents() {
-    const list = this.container.querySelector('.hist-list');
-    if (!list) return;
+    const page = this.container.querySelector('.page');
+    if (!page) return;
 
     this._initPullToRefresh();
 
+    // ---- Recherche : seule la zone de résultats est redessinée ----
+    const search = page.querySelector('#hist-search');
+    const clear  = page.querySelector('#hist-search-clear');
+    search?.addEventListener('input', () => {
+      this._query = search.value;
+      if (clear) clear.hidden = this._query === '';
+      this._renderResults();
+    });
+    // « Rechercher » du clavier : rien à valider, on le referme
+    search?.addEventListener('keydown', e => { if (e.key === 'Enter') search.blur(); });
+
     // ---- Appui long → suppression (raccourci : le bouton visible est dans le détail) ----
-    list.addEventListener('pointerdown', e => {
+    page.addEventListener('pointerdown', e => {
       const card = e.target.closest('.hist-card');
       if (!card) return;
 
@@ -386,7 +833,7 @@ export default class HistoriquePage {
       }, 500);
     });
 
-    list.addEventListener('pointermove', e => {
+    page.addEventListener('pointermove', e => {
       if (!this._pressTimer) return;
       const dx = Math.abs(e.clientX - this._pressStartX);
       const dy = Math.abs(e.clientY - this._pressStartY);
@@ -394,11 +841,81 @@ export default class HistoriquePage {
     });
 
     const cancelPress = () => this._clearPressTimer();
-    list.addEventListener('pointerup',     cancelPress);
-    list.addEventListener('pointercancel', cancelPress);
+    page.addEventListener('pointerup',     cancelPress);
+    page.addEventListener('pointercancel', cancelPress);
 
-    // ---- Tap → détail ----
-    list.addEventListener('click', e => {
+    page.addEventListener('click', e => {
+      // ---- Présentation : liste / calendrier ----
+      const modeBtn = e.target.closest('.hist-switch__btn');
+      if (modeBtn) {
+        const mode = modeBtn.dataset.mode;
+        if (mode && mode !== this._mode) {
+          this._mode = mode;
+          _listPrefs.mode = mode;
+          this._calDay = null;
+          page.querySelectorAll('.hist-switch__btn').forEach(btn => {
+            const on = btn.dataset.mode === mode;
+            btn.classList.toggle('hist-switch__btn--active', on);
+            btn.setAttribute('aria-pressed', String(on));
+          });
+          this._renderResults();
+        }
+        return;
+      }
+
+      // ---- Recherche et filtre ----
+      if (e.target.closest('#hist-search-clear')) {
+        this._query = '';
+        if (search) { search.value = ''; search.focus(); }
+        if (clear) clear.hidden = true;
+        this._renderResults();
+        return;
+      }
+      if (e.target.closest('#hist-filter-btn')) {
+        this._pickExerciseFilter();
+        return;
+      }
+      if (e.target.closest('#hist-filter-clear')) {
+        this._exerciseFilter = null;
+        this._renderList();
+        this.container.querySelector('#hist-filter-btn')?.focus({ preventScroll: true });
+        return;
+      }
+      if (e.target.closest('[data-action="clear-filters"]')) {
+        this._query = '';
+        this._exerciseFilter = null;
+        this._renderList();
+        return;
+      }
+
+      // ---- Calendrier : mois précédent / suivant / courant, choix d'un jour ----
+      const calBtn = e.target.closest('[data-cal]');
+      if (calBtn) {
+        const { year, month } = this._currentCalMonth();
+        const action = calBtn.dataset.cal;
+        if (action === 'today') {
+          const now = new Date();
+          this._setCalMonth(now.getFullYear(), now.getMonth());
+        } else {
+          this._setCalMonth(year, month + (action === 'next' ? 1 : -1));
+        }
+        this._renderResults();
+        // Le rendu a remplacé le bouton : le focus le suit (clavier), ou va au
+        // titre du mois si le bouton est maintenant désactivé ou absent.
+        const again = this.container.querySelector(`[data-cal="${action}"]:not(:disabled)`);
+        (again ?? this.container.querySelector('[data-cal]:not(:disabled)'))?.focus({ preventScroll: true });
+        return;
+      }
+      const dayBtn = e.target.closest('.hist-cal__day[data-day]');
+      if (dayBtn) {
+        // Un second tap sur le même jour revient aux séances du mois
+        this._calDay = this._calDay === dayBtn.dataset.day ? null : dayBtn.dataset.day;
+        this._renderResults();
+        this.container.querySelector(`.hist-cal__day[data-day="${dayBtn.dataset.day}"]`)?.focus({ preventScroll: true });
+        return;
+      }
+
+      // ---- Tap sur une carte → détail ----
       // Le clic de relâchement qui suit un appui long n'ouvre pas le détail
       if (this._longPressFired) {
         this._longPressFired = false;
@@ -410,6 +927,20 @@ export default class HistoriquePage {
 
       const session = this._sessions.find(s => s.id === card.dataset.sessionId);
       if (session) this._openDetail(session);
+    });
+  }
+
+  /** Choix de l'exercice du filtre, parmi ceux qui figurent dans l'historique. */
+  _pickExerciseFilter() {
+    openExercisePicker({
+      exercises:       this._exercisesInHistory(),
+      title:           t('history.filter_exercise'),
+      includeArchived: true,   // un exercice archivé a toujours ses séances
+      onPick: (exercise) => {
+        if (this._destroyed || this._view !== 'list') return;
+        this._exerciseFilter = exercise.id;
+        this._renderList();
+      },
     });
   }
 
@@ -510,14 +1041,32 @@ export default class HistoriquePage {
   // VUE DÉTAIL
   // ---------------------------------------------------------------------------
 
-  _openDetail(session) {
+  /**
+   * @param {object}  session
+   * @param {object}  [opts]
+   * @param {boolean} [opts.root=false] - détail ouvert par la route
+   *   `#historique/<id>` : pas de liste dessous, donc pas de couche « retour »
+   *   (le retour du navigateur ramène à l'écran précédent).
+   */
+  _openDetail(session, { root = false } = {}) {
     this._listScroll      = this._view === 'list' ? this.container.scrollTop : 0;
     this._selectedSession = session;
     this._view            = 'detail';
+    this._rootDetail      = root;
     this._renderDetail();
     this.container.scrollTop = 0;
     // « Retour » (bouton à l'écran ou bouton matériel) → liste
-    this._detailLayer = openPageLayer(() => this._showList());
+    this._detailLayer = root ? null : openPageLayer(() => this._showList());
+  }
+
+  /**
+   * Quitte un détail ouvert par `#historique/<id>` : retour à l'écran d'où
+   * l'on vient (la fiche de l'exercice) ; s'il n'y en a pas — adresse ouverte
+   * directement — la liste de l'historique.
+   */
+  _leaveRootDetail() {
+    if (history.length > 1) afterBackSettled(() => history.back());
+    else navigate('historique');
   }
 
   _renderDetail() {
@@ -573,10 +1122,16 @@ export default class HistoriquePage {
             ${prHtml}
           </div>
 
-          <button type="button" class="btn btn--primary btn--full hist-detail__repeat" id="hist-repeat-btn">
-            <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
-            ${t('history.repeat')}
-          </button>
+          <div class="hist-detail__actions">
+            <button type="button" class="btn btn--primary hist-detail__repeat" id="hist-repeat-btn">
+              <i class="fa-solid fa-rotate-right" aria-hidden="true"></i>
+              ${t('history.repeat')}
+            </button>
+            <button type="button" class="btn btn--secondary hist-detail__share" id="hist-share-btn">
+              <i class="fa-solid fa-arrow-up-from-bracket" aria-hidden="true"></i>
+              ${t('history.share')}
+            </button>
+          </div>
 
           <div class="hist-detail__exercises">
             ${exercisesHtml}
@@ -632,11 +1187,16 @@ export default class HistoriquePage {
       </div>`;
   }
 
-  _setRowHtml(set) {
-    const abbr     = setTypeAbbr(set.type);
-    const valueStr = isDurationSet(set)
+  /** « 22,5 kg × 8 », ou « 45 s » pour une série à durée. */
+  _setValueText(set) {
+    return isDurationSet(set)
       ? `${formatNumber(set.duration)} s`
       : `${formatWeight(set.weight)} × ${formatNumber(Number(set.reps) || 0)}`;
+  }
+
+  _setRowHtml(set) {
+    const abbr     = setTypeAbbr(set.type);
+    const valueStr = this._setValueText(set);
     const incomplete = !set.completed ? ' hist-set-row--incomplete' : '';
 
     let markHtml;
@@ -669,7 +1229,8 @@ export default class HistoriquePage {
     page.addEventListener('click', e => {
       if (e.target.closest('#hist-back-btn')) {
         // Un seul chemin de fermeture : celui de la couche (→ _showList)
-        this._detailLayer?.close();
+        if (this._rootDetail) this._leaveRootDetail();
+        else this._detailLayer?.close();
         return;
       }
       if (e.target.closest('#hist-edit-btn')) {
@@ -684,12 +1245,92 @@ export default class HistoriquePage {
         this._repeatSession(this._selectedSession);
         return;
       }
+      if (e.target.closest('#hist-share-btn')) {
+        this._shareSession(this._selectedSession);
+        return;
+      }
       const link = e.target.closest('.hist-exercise__link');
       if (link?.dataset.exerciseId) {
-        _resumeSessionId = this._selectedSession?.id ?? null;
+        // Détail ouvert par sa route : « retour » y ramènera de lui-même
+        _resumeSessionId = this._rootDetail ? null : (this._selectedSession?.id ?? null);
         navigate('exercices', link.dataset.exerciseId);
       }
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Partager une séance
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Texte d'une séance, à la manière de Strong : nom, date, puis par exercice
+   * une ligne par série faite.
+   *
+   *   Haut du corps
+   *   lundi 12 janvier 2026 · 18:00
+   *   1h · 1 530 kg · 2 PRs
+   *
+   *   Bench Press (Barre)
+   *   Échauffement : 60 kg × 10
+   *   Série 1 : 100 kg × 5
+   *   Série 2 : 100 kg × 5
+   *
+   * Seules les séries cochées y figurent (les autres n'ont pas été faites) ;
+   * comme dans Strong, W / D / F ne consomment pas de numéro.
+   */
+  _shareText(session) {
+    const summary = [formatDuration(session.duration)];
+    if (session.totalVolume > 0) summary.push(formatWeight(session.totalVolume));
+    if (session.prCount > 0) summary.push(tn('history.prs', session.prCount));
+
+    const lines = [
+      String(session.name ?? ''),
+      `${formatDate(session.startTime)} · ${formatClock(session.startTime)}`,
+      summary.join(' · '),
+    ];
+
+    for (const ex of (session.exercises || [])) {
+      const done = (ex?.sets || []).filter(s => s && s.type !== 'timer' && s.completed);
+      if (done.length === 0) continue;
+
+      lines.push('', this._exerciseName(ex));
+      let number = 0;
+      for (const set of done) {
+        const label = SET_TYPE_LABEL[set.type]
+          ? t(SET_TYPE_LABEL[set.type])
+          : t('history.share_set', { n: ++number });
+        lines.push(t('history.share_line', { label, value: this._setValueText(set) }));
+      }
+      if (ex.note) lines.push(t('history.share_note', { note: ex.note }));
+    }
+
+    // Les nombres portent des espaces insécables (1 530 kg) : dans un message,
+    // une espace ordinaire passe partout.
+    return lines.join('\n').replace(/[\u00A0\u202F]/g, ' ');
+  }
+
+  /**
+   * Partage le texte de la séance : feuille de partage du système si elle
+   * existe (API Web Share), sinon copie dans le presse-papiers, avec un
+   * message. Dans l'APK, la WebView n'a pas d'API de partage : c'est la copie.
+   */
+  async _shareSession(session) {
+    if (!session) return;
+    const text = this._shareText(session);
+
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: String(session.name ?? ''), text });
+        return;
+      } catch (err) {
+        // Feuille de partage refermée sans choisir : rien à dire
+        if (err?.name === 'AbortError') return;
+        // Partage refusé par le système : on se rabat sur la copie
+      }
+    }
+
+    if (await copyText(text)) showToast(t('history.share_copied'));
+    else showToast(t('history.share_failed'), 'error');
   }
 
   // ---------------------------------------------------------------------------
@@ -763,6 +1404,7 @@ export default class HistoriquePage {
       // Un record de cette séance revient à la suivante, les compteurs
       // d'utilisation des exercices baissent : tout se recalcule.
       await recomputeDerived();
+      await this._refreshRoutine(session.routineId);
       await this._loadData();
     } catch (err) {
       console.error('[Historique] Suppression impossible :', err);
@@ -772,8 +1414,22 @@ export default class HistoriquePage {
     if (this._destroyed) return;
 
     showToast(t('state.deleted'));
-    if (this._view === 'detail' && this._detailLayer) this._detailLayer.close();   // → _showList
+    if (this._view === 'detail' && this._rootDetail) this._leaveRootDetail();
+    else if (this._view === 'detail' && this._detailLayer) this._detailLayer.close();   // → _showList
     else if (this._view === 'list') this._renderList();
+  }
+
+  /**
+   * « Dernière utilisation » de la routine d'origine, après suppression ou
+   * changement de date d'une de ses séances. Un échec ici ne remet pas en
+   * cause l'opération (la séance est déjà écrite) : il est seulement noté.
+   */
+  async _refreshRoutine(routineId) {
+    try {
+      await refreshRoutinesLastUsed([routineId]);
+    } catch (err) {
+      console.warn('[Historique] Dernière utilisation de la routine non recalculée :', err);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -890,6 +1546,11 @@ export default class HistoriquePage {
 
   // ── Rendu ──────────────────────────────────────────────────────────────────
 
+  /** Nom d'un exercice de la copie de travail (nom actuel, sinon copie gardée). */
+  _draftExerciseName(dex) {
+    return this._exercises.get(dex.exerciseId)?.name || dex.exerciseName || '?';
+  }
+
   _renderEditor() {
     const session = this._selectedSession;
     const draft   = this._draft;
@@ -897,10 +1558,20 @@ export default class HistoriquePage {
     this._removePullToRefresh();
 
     const exercisesHtml = draft.exercises.map((dex, exIdx) => {
-      const name = this._exerciseName(session.exercises[exIdx]);
+      const name = this._draftExerciseName(dex);
       return `
-        <section class="hist-exercise hist-edit-ex" aria-label="${escapeHtml(name)}">
-          <h2 class="hist-edit-ex__name">${escapeHtml(name)}</h2>
+        <section class="hist-exercise hist-edit-ex" data-ex-block="${exIdx}" aria-label="${escapeHtml(name)}">
+          <div class="hist-edit-ex__head">
+            <h2 class="hist-edit-ex__name">${escapeHtml(name)}</h2>
+            <button type="button" class="hist-edit-ex__btn" data-edit="replace-ex" data-ex="${exIdx}"
+                    aria-label="${escapeHtml(t('history.edit_replace_exercise_aria', { name }))}">
+              <i class="fa-solid fa-right-left" aria-hidden="true"></i>
+            </button>
+            <button type="button" class="hist-edit-ex__btn hist-edit-ex__btn--danger" data-edit="remove-ex" data-ex="${exIdx}"
+                    aria-label="${escapeHtml(t('history.edit_remove_exercise_aria', { name }))}">
+              <i class="fa-solid fa-trash" aria-hidden="true"></i>
+            </button>
+          </div>
           <div class="hist-edit-sets" data-sets="${exIdx}">
             ${this._editSetsHtml(exIdx)}
           </div>
@@ -962,10 +1633,25 @@ export default class HistoriquePage {
           </fieldset>
 
           ${exercisesHtml}
+
+          <button type="button" class="btn btn--secondary btn--full hist-edit__add-ex" data-edit="add-ex">
+            <i class="fa-solid fa-plus" aria-hidden="true"></i>
+            ${t('history.edit_add_exercise')}
+          </button>
         </form>
       </div>`;
 
     this._bindEditorEvents();
+  }
+
+  /**
+   * Redessine tout l'éditeur à partir de la copie de travail (exercice ajouté,
+   * retiré ou remplacé : les indices des blocs changent), sans bouger l'écran.
+   */
+  _reRenderEditor() {
+    const top = this.container.scrollTop;
+    this._renderEditor();
+    this.container.scrollTop = top;
   }
 
   /** Lignes des séries d'un exercice dans l'éditeur (minuteurs exclus). */
@@ -1091,13 +1777,10 @@ export default class HistoriquePage {
           // Mêmes valeurs que la dernière série ; cochée, puisqu'on corrige
           // une séance déjà faite.
           const last = [...sets].reverse().find(s => !s.hidden);
-          sets.push({
-            src:       null,
-            type:      'normal',
-            weight:    last ? last.weight : '',
-            reps:      last ? last.reps : '',
-            completed: true,
-          });
+          sets.push(blankSet({
+            weight: last ? last.weight : '',
+            reps:   last ? last.reps : '',
+          }));
           this._reRenderEditSets(exIdx);
           break;
         }
@@ -1117,6 +1800,23 @@ export default class HistoriquePage {
             });
           }
           break;
+
+        case 'remove-ex':
+          // Sans confirmation, comme une série : rien n'est écrit avant
+          // « Enregistrer ».
+          if (this._draft.exercises[exIdx]) {
+            this._draft.exercises.splice(exIdx, 1);
+            this._reRenderEditor();
+          }
+          break;
+
+        case 'replace-ex':
+          if (this._draft.exercises[exIdx]) this._pickDraftExercise(this._draft.exercises[exIdx]);
+          break;
+
+        case 'add-ex':
+          this._pickDraftExercise(null);
+          break;
       }
     });
 
@@ -1124,6 +1824,47 @@ export default class HistoriquePage {
     page.querySelector('#hist-edit-form')?.addEventListener('submit', e => {
       e.preventDefault();
       this._saveEdit();
+    });
+  }
+
+  /**
+   * Ouvre le sélecteur d'exercice de l'éditeur.
+   * @param {object|null} target - exercice de la copie de travail à remplacer
+   *   (ses séries et sa note sont gardées : on corrige une erreur de choix) ;
+   *   null : ajout d'un exercice en fin de séance, avec une première série.
+   */
+  _pickDraftExercise(target) {
+    const draft = this._draft;
+    openExercisePicker({
+      exercises: [...this._exercises.values()],
+      title:     t(target ? 'history.edit_replace_exercise' : 'history.edit_add_exercise'),
+      // Un exercice archivé reste proposé : il a pu être pratiqué avant de l'être.
+      includeArchived: true,
+      onPick: (exercise) => {
+        // L'éditeur a pu être quitté pendant que le sélecteur était ouvert
+        if (this._destroyed || this._view !== 'edit' || this._draft !== draft) return;
+
+        if (target) {
+          if (!draft.exercises.includes(target)) return;
+          target.exerciseId   = exercise.id;
+          target.exerciseName = exercise.name;
+          this._reRenderEditor();
+          return;
+        }
+
+        draft.exercises.push({
+          src:          null,
+          exerciseId:   exercise.id,
+          exerciseName: exercise.name,
+          note:         '',
+          sets:         [blankSet()],
+        });
+        this._reRenderEditor();
+        // Le nouvel exercice est en bas : on l'amène à l'écran, prêt à saisir
+        const block = this.container.querySelector(`[data-ex-block="${draft.exercises.length - 1}"]`);
+        block?.scrollIntoView({ block: 'center' });
+        block?.querySelector('[data-field="weight"]')?.focus({ preventScroll: true });
+      },
     });
   }
 
@@ -1167,6 +1908,11 @@ export default class HistoriquePage {
 
     const name = draft.name.trim();
     if (!name) return { error: t('history.edit_error_name'), field: $('#hist-edit-name') };
+
+    // Une séance sans exercice n'en est plus une : pour l'effacer, il y a « Supprimer ».
+    if (draft.exercises.length === 0) {
+      return { error: t('history.edit_error_empty'), field: null };
+    }
 
     // Début : inchangé au caractère près → on garde l'horodatage d'origine
     // (secondes comprises) ; sinon date et heure saisies, en heure locale.
@@ -1220,7 +1966,18 @@ export default class HistoriquePage {
           completed: dset.completed,
         });
       }
-      exercises.push({ ...original.exercises[exIdx], note: dex.note.trim(), sets });
+
+      // Exercice inchangé : sa fiche d'origine, nom copié compris. Exercice
+      // ajouté ou remplacé : le nom actuel de l'exercice choisi.
+      const sameExercise = dex.src && dex.src.exerciseId === dex.exerciseId;
+      exercises.push({
+        bestSet: null,           // exercice ajouté ; recalculé de toute façon
+        ...dex.src,
+        exerciseId:   dex.exerciseId,
+        exerciseName: sameExercise ? dex.src.exerciseName : this._draftExerciseName(dex),
+        note:         dex.note.trim(),
+        sets,
+      });
     }
 
     const moved = startTime !== original.startTime || duration !== original.duration;
@@ -1256,6 +2013,8 @@ export default class HistoriquePage {
       // Volume, meilleure série, records (de cette séance et des suivantes) et
       // compteurs d'utilisation découlent des séries : tout se recalcule.
       await recomputeDerived();
+      // La date ou la durée a pu changer : « dernière utilisation » de la routine
+      await this._refreshRoutine(built.session.routineId);
       await this._loadData();
     } catch (err) {
       console.error('[Historique] Enregistrement impossible :', err);

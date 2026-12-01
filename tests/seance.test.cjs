@@ -763,10 +763,13 @@ module.exports = [
       await page.click('.set-type-menu [data-type="warmup"]');
       assert.deepStrictEqual((await labels()).map(s => s.trim()), ['1', '2', 'W']);
 
-      // Série ajoutée après un minuteur final : numéro suivant, valeurs de la dernière vraie série
+      // Série ajoutée après un minuteur final : l'échauffement n'a pas consommé de
+      // numéro ; la série est vide et propose en gris les valeurs de la série normale d'au-dessus
       await page.click('#session-ex-0 [data-action="add-set"]');
-      assert.deepStrictEqual((await labels()).map(s => s.trim()), ['1', '2', 'W', '4']);
-      assert.strictEqual(await rows(page, 0).nth(3).locator('input[data-field="weight"]').inputValue(), '60');
+      assert.deepStrictEqual((await labels()).map(s => s.trim()), ['1', '2', 'W', '3']);
+      const added = rows(page, 0).nth(3).locator('input[data-field="weight"]');
+      assert.strictEqual(await added.inputValue(), '');
+      assert.strictEqual(await added.getAttribute('placeholder'), '60');
     },
   },
 

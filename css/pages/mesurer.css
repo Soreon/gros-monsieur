@@ -328,11 +328,24 @@
   background: var(--bg-elevated);
 }
 
-/* Date de la mesure */
+/* Date de la mesure, et heure de saisie dessous quand elle est connue */
+.measure-entry__when {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
 .measure-entry__date {
   font-size: var(--text-sm);
   color: var(--text-secondary);
   flex-shrink: 0;
+}
+
+.measure-entry__time {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 /* Bloc valeur + delta à droite */
