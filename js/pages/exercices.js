@@ -3,12 +3,13 @@
 // =============================================================================
 //
 // Deux vues, deux adresses :
-//   #exercices        la liste (recherche, filtre par partie du corps, tri, archives)
+//   #exercices        la liste (recherche, filtres par partie du corps et par
+//                     catégorie, tri, archives)
 //   #exercices/<id>   la fiche d'un exercice (js/pages/exercice-fiche.js)
 //
 // Le routeur recrée la page à chaque changement d'adresse : passer de la liste
 // à une fiche puis revenir construit donc une nouvelle instance. Ce qui doit
-// survivre à cet aller-retour (recherche, filtre, tri, archives) vit dans
+// survivre à cet aller-retour (recherche, filtres, tri, archives) vit dans
 // `listState`, au niveau du module ; le défilement est mémorisé par le routeur.
 //
 // Création, modification, archivage et suppression passent par
@@ -16,14 +17,16 @@
 
 import { t, tn, getLocale } from '../i18n.js';
 import { escapeHtml, colorForId, normalize, groupLetter } from '../utils/helpers.js';
-import { dbGetAllExercises } from '../db.js';
+import { dbGetAllExercises, dbGetAllSessions } from '../db.js';
 import { navigate } from '../router.js';
-import { isModalOpen } from '../components/modal.js';
+import { isModalOpen, openModal, closeModal } from '../components/modal.js';
 import { choiceDialog } from '../components/dialog.js';
 import { showToast } from '../components/toast.js';
-import ExerciceFiche from './exercice-fiche.js';
+import ExerciceFiche, { computeLastPerformed, relativeDay } from './exercice-fiche.js';
 import {
+  CATEGORIES,
   MUSCLE_GROUPS,
+  categoryLabel,
   muscleLabel,
   openOptionPicker,
   openExerciseForm,
@@ -36,8 +39,11 @@ import {
 const listState = {
   searchQuery:  '',     // ce que l'utilisateur a tapé (non normalisé)
   searchOpen:   false,
-  filterMuscle: '',     // '' = toutes les parties du corps
-  sortMode:     'az',   // 'az' | 'za' | 'usage'
+  // Filtres cumulables : un exercice passe s'il est dans UNE des parties du
+  // corps cochées ET dans UNE des catégories cochées (liste vide = pas de filtre).
+  filterMuscles:    [],
+  filterCategories: [],
+  sortMode:     'az',   // 'az' | 'za' | 'usage' | 'recent'
   showArchives: false,
 };
 
@@ -53,7 +59,14 @@ const SORT_MODES = [
   { value: 'az',    key: 'exercises.sort_az' },
   { value: 'za',    key: 'exercises.sort_za' },
   { value: 'usage', key: 'exercises.sort_usage' },
+  { value: 'recent', key: 'exercises.sort_recent' },
 ];
+
+/** Les deux familles de filtres : clé de `listState`, valeurs possibles, libellés. */
+const FILTER_KINDS = {
+  muscle:   { state: 'filterMuscles',    values: MUSCLE_GROUPS, label: muscleLabel,   title: 'exercises.muscle_group' },
+  category: { state: 'filterCategories', values: CATEGORIES,    label: categoryLabel, title: 'exercises.category' },
+};
 
 /** Durée d'appui (ms) qui ouvre les actions d'une ligne. */
 const LONG_PRESS_MS = 500;
@@ -63,15 +76,21 @@ const LONG_PRESS_MS = 500;
 /**
  * Trie des exercices selon le mode choisi, dans la langue active.
  * @param {object[]} exercises
- * @param {'az'|'za'|'usage'} sortMode
+ * @param {'az'|'za'|'usage'|'recent'} sortMode
+ * @param {Map<string, number>} [lastPerformed] - exerciseId → date de la dernière séance
  * @returns {object[]}
  */
-function sortExercises(exercises, sortMode) {
+function sortExercises(exercises, sortMode, lastPerformed = new Map()) {
   const collator = new Intl.Collator(getLocale(), { sensitivity: 'base', numeric: true });
   const byName = (a, b) => collator.compare(String(a.name ?? ''), String(b.name ?? ''));
   return [...exercises].sort((a, b) => {
     if (sortMode === 'usage') {
       const diff = (b.usageCount || 0) - (a.usageCount || 0);
+      if (diff !== 0) return diff;
+    }
+    if (sortMode === 'recent') {
+      // Jamais pratiqués en dernier, par ordre alphabétique
+      const diff = (lastPerformed.get(b.id) ?? 0) - (lastPerformed.get(a.id) ?? 0);
       if (diff !== 0) return diff;
     }
     return sortMode === 'za' ? byName(b, a) : byName(a, b);
@@ -96,6 +115,7 @@ export default class ExercicesPage {
     openedFromList = null;
 
     this._exercises   = [];    // tous les exercices chargés
+    this._lastPerformed = new Map(); // exerciseId → date de la dernière séance
     this._destroyed   = false;
     this._renderToken = 0;     // invalide un rendu dépassé par un plus récent
     this._listeners   = null;  // AbortController des écouteurs de la liste
@@ -120,10 +140,17 @@ export default class ExercicesPage {
     this.container.innerHTML = this._buildShell();
     this._bindEvents();
 
-    const exercises = await dbGetAllExercises();
+    const loaded = await this._load();
     if (this._destroyed || token !== this._renderToken) return;
-    this._exercises = exercises;
+    this._exercises     = loaded.exercises;
+    this._lastPerformed = loaded.lastPerformed;
     this._renderList();
+  }
+
+  /** Exercices, et date de la dernière séance de chacun (tri et rappel sur la ligne). */
+  async _load() {
+    const [exercises, sessions] = await Promise.all([dbGetAllExercises(), dbGetAllSessions()]);
+    return { exercises, lastPerformed: computeLastPerformed(sessions) };
   }
 
   /** Fin de séance : les compteurs d'utilisation et les records ont changé. */
@@ -190,20 +217,24 @@ export default class ExercicesPage {
   // ── Chargement et rendu de la liste ──────────────────────────────────────────
 
   async _reload() {
-    const exercises = await dbGetAllExercises();
+    const loaded = await this._load();
     if (this._destroyed) return;
-    this._exercises = exercises;
+    this._exercises     = loaded.exercises;
+    this._lastPerformed = loaded.lastPerformed;
     this._renderList();
   }
 
-  /** Exercices à afficher : archives ou non, filtre, recherche, tri. */
+  /** Exercices à afficher : archives ou non, filtres, recherche, tri. */
   _visibleExercises() {
     let exercises = this._exercises.filter(
       (ex) => (ex.isArchived === true) === listState.showArchives
     );
 
-    if (listState.filterMuscle) {
-      exercises = exercises.filter((ex) => ex.muscleGroup === listState.filterMuscle);
+    if (listState.filterMuscles.length > 0) {
+      exercises = exercises.filter((ex) => listState.filterMuscles.includes(ex.muscleGroup));
+    }
+    if (listState.filterCategories.length > 0) {
+      exercises = exercises.filter((ex) => listState.filterCategories.includes(ex.category));
     }
 
     // Recherche insensible à la casse et aux accents, sur tous les mots saisis
@@ -215,7 +246,15 @@ export default class ExercicesPage {
       });
     }
 
-    return sortExercises(exercises, listState.sortMode);
+    return sortExercises(exercises, listState.sortMode, this._lastPerformed);
+  }
+
+  /** Filtres actifs, dans l'ordre d'affichage : [{ kind, value, label }]. */
+  _activeFilters() {
+    return Object.entries(FILTER_KINDS).flatMap(([kind, def]) =>
+      def.values
+        .filter((value) => listState[def.state].includes(value))
+        .map((value) => ({ kind, value, label: def.label(value) })));
   }
 
   _renderList() {
@@ -242,9 +281,9 @@ export default class ExercicesPage {
       </div>`;
 
     // Regroupement par lettre seulement pour un tri alphabétique sans
-    // recherche : trié par utilisation, deux exercices voisins n'ont pas la
-    // même initiale.
-    if (query || listState.sortMode === 'usage') {
+    // recherche : trié par utilisation ou par date, deux exercices voisins
+    // n'ont pas la même initiale.
+    if (query || listState.sortMode === 'usage' || listState.sortMode === 'recent') {
       container.innerHTML = flat(exercises);
       return;
     }
@@ -278,8 +317,10 @@ export default class ExercicesPage {
       icon = 'fa-magnifying-glass';
       // La saisie telle que l'utilisateur l'a tapée, pas sa forme normalisée
       text = t('exercises.empty_search_for', { query });
-    } else if (listState.filterMuscle) {
-      text = t('exercises.empty_filter', { name: muscleLabel(listState.filterMuscle) });
+    } else if (this._activeFilters().length > 0) {
+      text = t('exercises.empty_filter', {
+        name: this._activeFilters().map((f) => f.label).join(' + '),
+      });
     } else if (listState.showArchives) {
       icon  = 'fa-box-archive';
       title = t('exercises.empty_archives');
@@ -298,9 +339,12 @@ export default class ExercicesPage {
     const name    = String(ex.name ?? '');
     const initial = name.trim().charAt(0).toUpperCase() || '?';
     const color   = colorForId(String(ex.id));
+    const last    = this._lastPerformed.get(ex.id);
     const meta    = [
       muscleLabel(ex.muscleGroup),
       ex.isCustom === true ? t('exercises.detail_custom') : '',
+      // Dernière exécution, comme sur les cartes de routine
+      last ? relativeDay(last) : '',
     ].filter(Boolean).join(' · ');
     const count = ex.usageCount > 0
       ? `<span class="exercise-item__count badge badge--accent">
@@ -331,16 +375,13 @@ export default class ExercicesPage {
     const row = document.getElementById('ex-chips');
     if (!row) return;
 
-    const chips = [];
-    if (listState.filterMuscle) {
-      const label = muscleLabel(listState.filterMuscle);
-      chips.push(`
-        <button type="button" class="ex-chip" data-action="clear-filter"
-                aria-label="${escapeHtml(t('exercises.clear_filter', { name: label }))}">
-          <span>${escapeHtml(label)}</span>
-          <i class="fa-solid fa-xmark" aria-hidden="true"></i>
-        </button>`);
-    }
+    const chips = this._activeFilters().map(({ kind, value, label }) => `
+      <button type="button" class="ex-chip" data-action="clear-filter"
+              data-kind="${kind}" data-value="${escapeHtml(value)}"
+              aria-label="${escapeHtml(t('exercises.clear_filter', { name: label }))}">
+        <span>${escapeHtml(label)}</span>
+        <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+      </button>`);
     if (listState.showArchives) {
       chips.push(`
         <button type="button" class="ex-chip" data-action="hide-archives"
@@ -430,7 +471,7 @@ export default class ExercicesPage {
         this._openMenu();
         break;
       case 'clear-filter':
-        listState.filterMuscle = '';
+        this._toggleFilter(target.dataset.kind, target.dataset.value, false);
         this._renderList();
         document.getElementById('ex-btn-filter')?.focus({ preventScroll: true });
         break;
@@ -475,21 +516,92 @@ export default class ExercicesPage {
 
   // ── Filtre, tri, menu ────────────────────────────────────────────────────────
 
+  /** Coche ou décoche une valeur de filtre (`on` absent : bascule). */
+  _toggleFilter(kind, value, on) {
+    const def = FILTER_KINDS[kind];
+    if (!def || !def.values.includes(value)) return;
+    const active = listState[def.state].includes(value);
+    const next   = on ?? !active;
+    if (next === active) return;
+    listState[def.state] = next
+      ? [...listState[def.state], value]
+      : listState[def.state].filter((v) => v !== value);
+  }
+
+  /**
+   * Filtres en modale : deux groupes de cases cumulables (partie du corps,
+   * catégorie). Chaque appui s'applique tout de suite à la liste derrière ; le
+   * bouton du bas annonce le nombre d'exercices restants et ferme.
+   */
   _openFilterPicker() {
-    openOptionPicker({
-      title:   t('exercises.muscle_group'),
-      options: [
-        { value: '', label: t('exercises.filter_all') },
-        ...MUSCLE_GROUPS.map((value) => ({ value, label: muscleLabel(value) })),
-      ],
-      current: listState.filterMuscle,
-      onPick: (value) => {
-        listState.filterMuscle = value;
-        this._renderList();
-        // La modale fermée, le focus revient au bouton qui l'a ouverte (clavier)
-        document.getElementById('ex-btn-filter')?.focus({ preventScroll: true });
+    const groupHtml = (kind) => {
+      const def = FILTER_KINDS[kind];
+      return `
+        <h3 class="ex-filter__title" id="ex-filter-${kind}">${escapeHtml(t(def.title))}</h3>
+        <div class="ex-filter__group" role="group" aria-labelledby="ex-filter-${kind}">
+          ${def.values.map((value) => {
+            const on = listState[def.state].includes(value);
+            return `
+              <button type="button" class="ex-filter__opt${on ? ' ex-filter__opt--on' : ''}"
+                      data-action="filter-toggle" data-kind="${kind}" data-value="${escapeHtml(value)}"
+                      aria-pressed="${on}">${escapeHtml(def.label(value))}</button>`;
+          }).join('')}
+        </div>`;
+    };
+    const doneLabel = () => {
+      const n = this._visibleExercises().length;
+      return n > 0 ? tn('exercises.filter_show', n) : t('exercises.filter_show_none');
+    };
+
+    const { el } = openModal(`
+      <div class="modal ex-filter" role="dialog" aria-modal="true" aria-labelledby="ex-filter-heading">
+        <div class="modal__handle" aria-hidden="true"></div>
+        <div class="ex-filter__header">
+          <h2 class="modal__title" id="ex-filter-heading">${escapeHtml(t('action.filter'))}</h2>
+          <button type="button" class="btn btn--ghost ex-filter__reset" data-action="filter-reset">
+            ${escapeHtml(t('exercises.filter_reset'))}
+          </button>
+        </div>
+        <div class="ex-filter__body">
+          ${groupHtml('muscle')}
+          ${groupHtml('category')}
+        </div>
+        <button type="button" class="btn btn--primary btn--full ex-filter__done" data-action="filter-done">
+          ${escapeHtml(doneLabel())}
+        </button>
+      </div>`, {
+      onClick: (e) => {
+        const btn = e.target.closest('[data-action]');
+        if (!btn) return;
+        const refresh = () => {
+          this._renderList();
+          for (const opt of el.querySelectorAll('.ex-filter__opt')) {
+            const on = listState[FILTER_KINDS[opt.dataset.kind].state].includes(opt.dataset.value);
+            opt.classList.toggle('ex-filter__opt--on', on);
+            opt.setAttribute('aria-pressed', String(on));
+          }
+          const done = el.querySelector('.ex-filter__done');
+          if (done) done.textContent = doneLabel();
+        };
+        switch (btn.dataset.action) {
+          case 'filter-toggle':
+            this._toggleFilter(btn.dataset.kind, btn.dataset.value);
+            refresh();
+            break;
+          case 'filter-reset':
+            listState.filterMuscles = [];
+            listState.filterCategories = [];
+            refresh();
+            break;
+          case 'filter-done':
+            closeModal();
+            break;
+        }
       },
+      // La modale fermée, le focus revient au bouton qui l'a ouverte (clavier)
+      onClose: () => document.getElementById('ex-btn-filter')?.focus({ preventScroll: true }),
     });
+    el?.querySelector('.ex-filter__opt--on, .ex-filter__opt')?.focus({ preventScroll: true });
   }
 
   _openSortPicker() {
@@ -561,7 +673,8 @@ export default class ExercicesPage {
       const exercise = this._exercises.find((ex) => ex.id === id);
       if (!exercise) return;
       listState.searchQuery  = '';
-      listState.filterMuscle = '';
+      listState.filterMuscles    = [];
+      listState.filterCategories = [];
       listState.showArchives = exercise.isArchived === true;
       const input = document.getElementById('ex-search-input');
       if (input) input.value = '';

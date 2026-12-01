@@ -9,6 +9,7 @@
 //   openExerciseForm({ exercise, onSaved })   formulaire (création si `exercise` absent)
 //   openOptionPicker({ title, options, current, onPick })   liste de choix en modale
 //   createExercise / updateExercise / deleteExercise / setExerciseArchived
+//   updateExerciseExtras(id, { note, rest })   note et repos, catalogue compris
 //   countExerciseUsage(id) → { routines, sessions }
 //   confirmAndDeleteExercise(exercise) → Promise<boolean>
 //
@@ -262,6 +263,73 @@ export async function setExerciseArchived(id, archived) {
       if (!req.result) return;
       saved = { ...req.result, isArchived: Boolean(archived) };
       store.put(saved);
+    };
+  });
+  return saved;
+}
+
+// ── Note et préférences (tous les exercices, catalogue compris) ──────────────
+
+/** Types de série qui ont leur durée de repos (clés de `exercise.rest`). */
+export const REST_KINDS = ['work', 'warmup', 'drop'];
+
+/** Longueur maximale de la note d'un exercice. */
+export const NOTE_MAX_LENGTH = 2000;
+
+/** Repos le plus long accepté pour un exercice (secondes). */
+const REST_MAX_SECONDS = 3600;
+
+/**
+ * Enregistre la note personnelle et/ou les durées de repos d'un exercice.
+ *
+ * Contrairement au nom, à la catégorie et au groupe musculaire, ces champs
+ * appartiennent à l'utilisateur même sur un exercice du catalogue : la
+ * synchronisation du catalogue ne les connaît pas et les laisse en place. Ils
+ * s'enregistrent aussi pendant une séance (l'exercice est relu et réécrit dans
+ * une transaction, comme le fait la fin de séance pour `usageCount`).
+ *
+ *  - `note` : texte libre ; vide → le champ est retiré.
+ *  - `rest` : `{ work, warmup, drop }` en secondes, chaque clé facultative.
+ *    Pour une clé : nombre > 0 = durée ; 0 = pas de repos ; `null` = revenir au
+ *    réglage par défaut (la clé est retirée). Une clé absente de `rest` n'est
+ *    pas modifiée. `exercise.rest` disparaît quand il n'a plus aucune clé.
+ *
+ * @param {string} id
+ * @param {{ note?: string, rest?: { work?: number|null, warmup?: number|null, drop?: number|null } }} patch
+ * @returns {Promise<object|null>} l'exercice enregistré, null s'il n'existe plus
+ */
+export async function updateExerciseExtras(id, patch = {}) {
+  let saved = null;
+  await dbTransaction('exercises', 'readwrite', (tx) => {
+    const store = tx.objectStore('exercises');
+    const req = store.get(id);
+    req.onsuccess = () => {
+      if (!req.result) return;
+      const next = { ...req.result };
+
+      if (patch.note !== undefined) {
+        const note = String(patch.note ?? '').trim().slice(0, NOTE_MAX_LENGTH);
+        if (note) next.note = note;
+        else delete next.note;
+      }
+
+      if (patch.rest && typeof patch.rest === 'object') {
+        const rest = { ...(next.rest && typeof next.rest === 'object' ? next.rest : {}) };
+        for (const kind of REST_KINDS) {
+          if (!(kind in patch.rest)) continue;
+          const seconds = patch.rest[kind];
+          if (seconds === null || seconds === undefined || !Number.isFinite(Number(seconds))) {
+            delete rest[kind];
+          } else {
+            rest[kind] = Math.min(REST_MAX_SECONDS, Math.max(0, Math.round(Number(seconds))));
+          }
+        }
+        if (Object.keys(rest).length > 0) next.rest = rest;
+        else delete next.rest;
+      }
+
+      saved = next;
+      store.put(next);
     };
   });
   return saved;
