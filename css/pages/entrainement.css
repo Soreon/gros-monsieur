@@ -6,68 +6,191 @@
 
 
 /* ==========================================================================
-   1. FREE WORKOUT BUTTON (list view — top of routine list)
+   1. ÉCRAN DE DÉMARRAGE (vue liste — haut de page)
    ========================================================================== */
 
+/* Titres de section : « Démarrage rapide », « Routines » */
+.routine-section-title {
+  font-size: var(--text-lg);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.routine-quick {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
 /**
- * Full-width card button that launches a free (unstructured) workout session.
- * Layout: bolt icon + text block on the left, chevron pushed to the right.
+ * « Commencer une séance vide » : le bouton principal de l'écran, plein
+ * accent, comme dans Strong.
  */
 .routine-free-btn {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: 0 var(--space-4);
+  justify-content: center;
   width: 100%;
-  height: 64px;
+  min-height: 52px;
+  padding: var(--space-3) var(--space-4);
 
-  background: var(--bg-surface);
-  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
   border-radius: var(--radius-md);
 
+  font-size: var(--text-sm);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  text-align: center;
+
   cursor: pointer;
-  transition: background 0.15s;
+  transition: opacity 0.15s;
   box-sizing: border-box;
 }
 
 .routine-free-btn:hover,
 .routine-free-btn:active {
-  background: var(--bg-elevated);
+  opacity: 0.85;
 }
 
-/* Bolt icon — accent color, fixed size */
-.routine-free-btn .fa-bolt {
-  font-size: 20px;
-  color: var(--accent);
+/* -------------------------------------------------------------------
+   Séance en cours : carte de reprise, au-dessus du démarrage rapide
+   ------------------------------------------------------------------- */
+
+#wk-active-session:empty { display: none; }
+
+.routine-resume {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 64px;
+  padding: var(--space-3) var(--space-4);
+
+  background: var(--success-dim);
+  border: 1px solid var(--success);
+  border-radius: var(--radius-md);
+  text-align: left;
+  box-sizing: border-box;
+}
+
+.routine-resume__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--success);
   flex-shrink: 0;
 }
 
-/* Text block (title + subtitle) */
-.routine-free-btn__text {
+.routine-resume__text {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  flex: 1;
-  min-width: 0;
-  text-align: left;
 }
 
-.routine-free-btn__title {
-  font-weight: 600;
+.routine-resume__title {
+  font-weight: 700;
   color: var(--text);
-  font-size: var(--text-base);
 }
 
-.routine-free-btn__sub {
+.routine-resume__sub {
   font-size: var(--text-sm);
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
 
-/* Chevron pushed to the far right */
-.routine-free-btn .fa-chevron-right {
-  color: var(--text-disabled);
-  margin-left: auto;
+.routine-resume__cta {
   flex-shrink: 0;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--success);
+}
+
+/* -------------------------------------------------------------------
+   Barre « Routines » : nouvelle routine, nouveau dossier, plus d'options
+   ------------------------------------------------------------------- */
+
+.routine-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.routine-toolbar__actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.routine-toolbar .btn--icon,
+.routine-folder__menu,
+.routine-search__close {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  flex-shrink: 0;
+  color: var(--text);
+}
+
+.wk-svg { display: block; margin: 0 auto; }
+
+/* Le sous-ensemble d'icônes n'a que la flèche vers le bas : retournée pour
+   « monter » dans les menus (choiceDialog) */
+.dialog__choice-icon.wk-flip { transform: rotate(180deg); }
+
+/* -------------------------------------------------------------------
+   Recherche
+   ------------------------------------------------------------------- */
+
+.routine-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 var(--space-4);
+  padding-left: var(--space-3);
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+}
+
+/* display: flex l'emporterait sur l'attribut hidden */
+.routine-search[hidden],
+.routine-folder__body[hidden] { display: none; }
+
+.routine-search:focus-within { border-color: var(--accent); }
+
+.routine-search__icon {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  flex-shrink: 0;
+}
+
+.routine-search__input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text);
+  font-size: var(--text-base); /* ≥16px : évite le zoom auto de Safari iOS au focus */
+}
+
+.routine-search__input::placeholder { color: var(--text-disabled); }
+
+/* La croix native du champ ferait doublon avec le bouton de fermeture */
+.routine-search__input::-webkit-search-cancel-button { display: none; }
+
+.routine-search__count {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
 }
 
 
@@ -87,11 +210,85 @@
   padding-bottom: calc(var(--nav-height) + var(--safe-bottom) + 20px); /* bottom nav clearance */
 }
 
+.routine-list__empty { padding: var(--space-8) var(--space-6); }
+
+/* -------------------------------------------------------------------
+   Sections repliables : « Mes routines », dossiers, exemples
+   ------------------------------------------------------------------- */
+
+.routine-folder {
+  display: flex;
+  flex-direction: column;
+}
+
+.routine-folder__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.routine-folder__toggle {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  text-align: left;
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+
+.routine-folder__chevron {
+  width: 16px;
+  flex-shrink: 0;
+  text-align: center;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  transition: transform 0.15s;
+}
+
+.routine-folder--collapsed .routine-folder__chevron { transform: rotate(-90deg); }
+
+.routine-folder__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.routine-folder__count {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-weight: 400;
+}
+
+.routine-folder__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-bottom: var(--space-2);
+}
+
+.routine-folder__empty {
+  padding: var(--space-3) var(--space-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+/* -------------------------------------------------------------------
+   Cartes. « routine-card » : routine de l'utilisateur ;
+   « example-card » : routine d'exemple (même allure, bord en pointillés).
+   ------------------------------------------------------------------- */
+
 /**
- * Individual routine card. Deux boutons frères : la zone principale ouvre le
- * détail, « ⋮ » ouvre le menu (aussi accessible par appui long sur la carte).
+ * Deux boutons frères : la zone principale ouvre le détail, « ⋮ » ouvre le
+ * menu (aussi accessible par appui long sur la carte).
  */
-.routine-card {
+.routine-card,
+.example-card {
   display: flex;
   align-items: stretch;
   background: var(--bg-surface);
@@ -104,12 +301,20 @@
   user-select: none;
 }
 
+.example-card {
+  border-style: dashed;
+  border-color: var(--border-strong);
+}
+
 .routine-card:hover,
-.routine-card:active {
+.routine-card:active,
+.example-card:hover,
+.example-card:active {
   background: var(--bg-elevated);
 }
 
-.routine-card__main {
+.routine-card__main,
+.example-card__main {
   flex: 1;
   min-width: 0;
   min-height: 44px;
@@ -123,10 +328,13 @@
 }
 
 .routine-card__main:focus-visible,
-.routine-card__menu:focus-visible { outline-offset: -2px; }
+.routine-card__menu:focus-visible,
+.example-card__main:focus-visible,
+.example-card__menu:focus-visible { outline-offset: -2px; }
 
 /* Bouton « ⋮ » : toute la hauteur de la carte, 48 px de large */
-.routine-card__menu {
+.routine-card__menu,
+.example-card__menu {
   flex-shrink: 0;
   width: 48px;
   min-height: 44px;
@@ -134,26 +342,129 @@
 }
 
 /* Primary name of the routine */
-.routine-card__name {
+.routine-card__name,
+.example-card__name {
   font-size: var(--text-base);
   font-weight: 600;
   color: var(--text);
   overflow-wrap: anywhere;
 }
 
+/* « 3 × Squat (Barre), 3 × Presse à cuisses… » : deux lignes au plus */
+.routine-card__preview,
+.example-card__preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
 /* Secondary meta row: last use · exercise count */
-.routine-card__meta {
+.routine-card__meta,
+.example-card__meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
+  margin-top: 2px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
 }
 
 /* Dot separator between meta items */
-.routine-card__meta-sep {
+.routine-card__meta-sep,
+.example-card__meta-sep {
   color: var(--text-disabled);
+}
+
+/* -------------------------------------------------------------------
+   Routines archivées (sous-vue)
+   ------------------------------------------------------------------- */
+
+.routine-archives {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  padding-bottom: calc(var(--nav-height) + var(--safe-bottom) + 20px);
+}
+
+#wk-page .page-header .routine-archives__title {
+  flex: 1;
+  font-size: var(--text-xl);
+}
+
+.routine-archived {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.routine-archived__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.routine-archived__name {
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.routine-archived__preview {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.routine-archived__actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.routine-archived__actions .btn {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+.routine-archived__delete { color: var(--danger); }
+
+/* -------------------------------------------------------------------
+   Feuille de saisie d'un texte (dossier, renommage, import)
+   ------------------------------------------------------------------- */
+
+.routine-prompt__input {
+  margin-top: var(--space-4);
+  min-height: 48px;
+}
+
+textarea.routine-prompt__input {
+  resize: none;
+  font-family: inherit;
+  font-size: var(--text-base);
+  line-height: 1.4;
+}
+
+.routine-prompt__input--invalid,
+.routine-prompt__input--invalid:focus { border-color: var(--danger); }
+
+.routine-prompt__error {
+  margin-top: var(--space-2);
+  color: var(--danger);
+  font-size: var(--text-sm);
 }
 
 
@@ -166,12 +477,12 @@
  * Extra bottom padding leaves room for the sticky start button.
  */
 .routine-detail {
-  flex: 1;
+  /* Pas de défilement propre : c'est la zone de contenu de l'appli qui défile,
+     et c'est à elle que le bouton « Commencer » reste collé (position: sticky). */
   display: flex;
   flex-direction: column;
-  overflow-y: auto;
   padding: var(--space-4);
-  padding-bottom: 100px; /* space for sticky start button */
+  padding-bottom: var(--space-6);
 }
 
 /* "X exercises · ~Y min" subtitle beneath the routine name */
@@ -296,6 +607,15 @@
   margin-top: 2px;
 }
 
+/* Valeurs cibles des séries (« 60 kg × 8 · 1:30 ») : sous le nombre de séries */
+.routine-detail__exercise-values {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 /* -------------------------------------------------------------------
    Sticky "Start Routine" button wrapper
    ------------------------------------------------------------------- */
@@ -306,7 +626,9 @@
  */
 .routine-start-wrap {
   position: sticky;
-  bottom: 0;
+  /* La barre d'onglets recouvre le bas de la zone de défilement : sans ce
+     décalage, le bouton d'une longue routine restait caché derrière elle. */
+  bottom: calc(var(--nav-height) + var(--safe-bottom));
   left: 0;
   right: 0;
   padding: var(--space-3) var(--space-4);
@@ -959,4 +1281,49 @@ button.editor-exercise-item__main:active {
 #wk-page .page-header .page-title {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+
+/* ==========================================================================
+   9. NOTE DE ROUTINE (détail et éditeur), COPIE D'UN EXEMPLE
+   ========================================================================== */
+
+.routine-detail__note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-surface);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-sm);
+}
+
+.routine-detail__note-label {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.routine-detail__note-text {
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-line; /* les retours à la ligne de la note sont respectés */
+  overflow-wrap: anywhere;
+}
+
+.routine-detail__copy {
+  align-self: flex-start;
+  min-height: 44px;
+  margin-top: var(--space-4);
+}
+
+.routine-editor__note-input {
+  min-height: 72px;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.4;
 }
