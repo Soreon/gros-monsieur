@@ -21,6 +21,7 @@ import {
   formatDate,
   getLastWeeks,
   startOfWeek,
+  firstDayOfWeek,
   isSameDay,
   escapeHtml,
 } from '../utils/helpers.js';
@@ -36,7 +37,9 @@ import {
   dbGetAllExercises,
 } from '../db.js';
 import { setTheme, getThemePref, applyAccent, getAccentPref, supportsSystemAccent } from '../theme.js';
-import { exportData, importData, getLastExportTime } from '../utils/export.js';
+import {
+  exportData, importData, getLastExportTime, exportCsv, exportMeasurementsCsv,
+} from '../utils/export.js';
 import { pickCsvFile, parseStrongCsv, suggestMatches, runImport } from '../utils/strong-import.js';
 import { openModal, closeModal } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
@@ -385,6 +388,8 @@ export default class ProfilPage {
       // le sélecteur de fichiers ne s'ouvre pas hors d'un geste de l'utilisateur.
       case 'import-data':         this._importData(); break;
       case 'import-strong':       this._importStrong(); break;
+      case 'export-csv':          this._exportCsv(exportCsv); break;
+      case 'export-measures-csv': this._exportCsv(exportMeasurementsCsv); break;
 
       // ── Les deux vues (bouton des paramètres et rappel du tableau de bord) ──
       case 'export-data':         this._exportData(); break;
@@ -423,6 +428,21 @@ export default class ProfilPage {
     if (TOGGLE_SETTINGS.includes(key) && target.type === 'checkbox') {
       const checked = target.checked;
       this._updateProfile((p) => { p.settings[key] = checked; });
+      return;
+    }
+
+    // Repos automatique : rangé avec les autres réglages du minuteur
+    if (key === 'restAutoStart' && target.type === 'checkbox') {
+      const checked = target.checked;
+      this._updateProfile((p) => {
+        p.settings.restTimer = { ...(p.settings.restTimer ?? {}), autoStart: checked };
+      });
+      return;
+    }
+
+    if (key === 'firstDayOfWeek') {
+      const value = target.value === '0' ? 0 : 1;
+      this._updateProfile((p) => { p.settings.firstDayOfWeek = value; });
       return;
     }
 
@@ -719,7 +739,7 @@ export default class ProfilPage {
     switch (widget.id) {
       case 'weekly_workouts':   return this._bodyWeeklyWorkouts();
       case 'exercise_progress': return this._bodyExerciseProgress(widget.config);
-      case 'weekly_calories':   return this._bodyCalories(m => m.date >= startOfWeek(Date.now()));
+      case 'weekly_calories':   return this._bodyCalories(m => m.date >= startOfWeek(Date.now(), firstDayOfWeek(this._profile)));
       case 'daily_macros':      return this._bodyCalories(m => isSameDay(m.date, Date.now()));
       case 'measure':           return this._bodyMeasure(widget.config);
       default:                  return this._noData();
@@ -737,10 +757,10 @@ export default class ProfilPage {
   // ── weekly_workouts ────────────────────────────────────────────────────────
 
   _bodyWeeklyWorkouts() {
-    // Bornes calendaires [lundi 00:00, lundi suivant 00:00[ : une semaine dure
-    // 167 h ou 169 h aux changements d'heure, « début + 7 × 24 h » compterait
-    // une séance du lundi matin dans deux semaines.
-    const weeks  = getLastWeeks(8);
+    // Bornes calendaires [lundi 00:00, lundi suivant 00:00[ (ou dimanche selon
+    // le réglage) : une semaine dure 167 h ou 169 h aux changements d'heure,
+    // « début + 7 × 24 h » compterait une séance du lundi matin dans deux semaines.
+    const weeks  = getLastWeeks(8, Date.now(), firstDayOfWeek(this._profile));
     const counts = weeks.map(({ start, end }) =>
       this._sessions.filter(s => s.startTime >= start && s.startTime < end).length);
     const max = Math.max(...counts, 1); // pas de division par zéro
@@ -1153,6 +1173,15 @@ export default class ProfilPage {
                 ${option('en', loc, 'English')}
               </select>
             </div>
+
+            <div class="settings-row settings-row--stacked">
+              <label class="settings-row__label" for="setting-firstDayOfWeek">${escapeHtml(t('settings.first_day'))}</label>
+              <p class="settings-row__sub">${escapeHtml(t('settings.first_day_desc'))}</p>
+              <select class="settings-select" id="setting-firstDayOfWeek" data-setting="firstDayOfWeek">
+                ${option('1', String(firstDayOfWeek(p)), t('settings.first_day_monday'))}
+                ${option('0', String(firstDayOfWeek(p)), t('settings.first_day_sunday'))}
+              </select>
+            </div>
           </div>
         </section>
 
@@ -1203,6 +1232,7 @@ export default class ProfilPage {
                 <span class="settings-duration__unit" aria-hidden="true">${escapeHtml(t('settings.rest_unit_sec'))}</span>
               </div>
             </div>
+            ${this._toggleRow('restAutoStart', s.restTimer?.autoStart !== false, 'settings.rest_autostart', 'settings.rest_autostart_desc')}
           </div>
         </section>
 
@@ -1243,6 +1273,18 @@ export default class ProfilPage {
             </div>
 
             <div class="settings-row settings-row--stacked">
+              <button type="button" class="btn btn--secondary settings-action" data-action="export-csv">
+                <i class="fa-solid fa-file-export" aria-hidden="true"></i>
+                <span>${escapeHtml(t('settings.export_csv'))}</span>
+              </button>
+              <p class="settings-row__sub">${escapeHtml(t('settings.export_csv_hint'))}</p>
+              <button type="button" class="btn btn--secondary settings-action" data-action="export-measures-csv">
+                <i class="fa-solid fa-file-export" aria-hidden="true"></i>
+                <span>${escapeHtml(t('settings.export_measures_csv'))}</span>
+              </button>
+            </div>
+
+            <div class="settings-row settings-row--stacked">
               <button type="button" class="btn btn--secondary settings-action" data-action="import-strong">
                 <i class="fa-solid fa-file-import" aria-hidden="true"></i>
                 <span>${escapeHtml(t('settings.strong_import'))}</span>
@@ -1273,6 +1315,10 @@ export default class ProfilPage {
         if (THEMES.includes(p.theme)) el.value = p.theme;
       } else if (TOGGLE_SETTINGS.includes(key)) {
         el.checked = Boolean(s[key]);
+      } else if (key === 'restAutoStart') {
+        el.checked = s.restTimer?.autoStart !== false;
+      } else if (key === 'firstDayOfWeek') {
+        el.value = String(firstDayOfWeek(p));
       } else if (SELECT_SETTINGS[key]?.includes(s[key])) {
         el.value = s[key];
       }
@@ -1517,6 +1563,18 @@ export default class ProfilPage {
       alertDialog({ title: t('settings.export_failed'), message: result.message });
     }
     // 'cancelled' : l'utilisateur a fermé le sélecteur de documents, rien à dire.
+  }
+
+  /** Export CSV (séances ou mesures) : mêmes codes de résultat que exportData, plus 'empty'. */
+  async _exportCsv(run) {
+    const result = await run();
+    if (result.code === 'ok') {
+      showToast(result.message, 'success', { duration: 5000 });
+    } else if (result.code === 'empty') {
+      showToast(result.message, 'info');
+    } else if (result.code === 'error') {
+      alertDialog({ title: t('settings.export_failed'), message: result.message });
+    }
   }
 
   async _importData() {

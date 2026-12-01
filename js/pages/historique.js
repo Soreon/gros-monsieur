@@ -45,8 +45,11 @@ import { recomputeDerived } from '../utils/stats.js';
 import {
   formatSet, formatTempo, formatTempoShort, setTypeAbbr as typeAbbr,
   isTempoType, normalizeTempo, applySetType,
+  SET_FIELDS, setColumns, typingClock, durationFromDigits,
+  formatClock as formatSetClock,
 } from '../utils/set-fields.js';
 import {
+  firstDayOfWeek,
   formatDuration,
   formatDate,
   formatDateShort,
@@ -98,14 +101,6 @@ const SET_TYPE_LABEL = {
   isometric: 'session.set_type_isometric',
   tempo:     'session.set_type_tempo',
 };
-
-/**
- * Série à durée (ex. gainage importé de Strong) : ni poids ni répétitions,
- * seulement une durée. On l'affiche comme telle plutôt qu'en « 0 kg × 0 ».
- */
-function isDurationSet(set) {
-  return !(set.weight > 0) && !(set.reps > 0) && set.duration > 0;
-}
 
 /** Heure « 18:05 » dans la langue de l'appli (pas celle du navigateur). */
 function formatClock(timestamp) {
@@ -192,8 +187,12 @@ async function copyText(text) {
 
 /** Série vide et cochée : point de départ d'une série ou d'un exercice ajouté. */
 const blankSet = (values = {}) => ({
-  src: null, type: 'normal', weight: '', reps: '', completed: true, ...values,
+  src: null, type: 'normal', weight: '', reps: '', duration: '', distance: '', completed: true, ...values,
 });
+
+/** Colonnes de chaque champ, toutes catégories confondues (libellés compris). */
+const ANY_FIELD_COLUMN = (field) =>
+  [...setColumns('barbell'), ...setColumns('cardio')].find(col => col.field === field);
 
 /**
  * Copie de travail d'une séance pour l'éditeur. Les champs gardent le texte
@@ -227,6 +226,8 @@ function makeDraft(session) {
             tempo:     isTempoType(set.type) ? normalizeTempo(set.type, set.tempo) : undefined,
             weight:    set.weight > 0 ? String(set.weight) : '',
             reps:      set.reps > 0 ? String(set.reps) : '',
+            duration:  set.duration > 0 ? formatSetClock(set.duration) : '',
+            distance:  set.distance > 0 ? String(set.distance) : '',
             completed: Boolean(set.completed),
           }),
     })),
@@ -379,8 +380,8 @@ export default class HistoriquePage {
     this._exercises = new Map(exercises.map(e => [e.id, e]));
     this._haystacks.clear();
 
-    // Réglage absent des profils existants (et pas encore exposé) : lundi.
-    this._firstDay = Number(profile?.settings?.firstDayOfWeek) === 0 ? 0 : 1;
+    // Réglage « Premier jour de la semaine » (absent des anciens profils : lundi)
+    this._firstDay = firstDayOfWeek(profile);
   }
 
   /**
@@ -594,7 +595,7 @@ export default class HistoriquePage {
     for (const ex of (session.exercises || [])) {
       const done = (ex?.sets || []).filter(s => s && s.completed && s.type !== 'timer').length;
       if (done === 0) continue;
-      const category = this._exercises.get(ex.exerciseId)?.category ?? ex.category;
+      const category = this._categoryOf(ex);
       lines.push({
         text: t('history.card_exercise', { n: done, name: this._exerciseName(ex) }),
         best: ex.bestSet ? formatSet(ex.bestSet, category) : '',
@@ -1161,15 +1162,16 @@ export default class HistoriquePage {
   }
 
   _exerciseHtml(exercise) {
-    const name = this._exerciseName(exercise);
+    const name     = this._exerciseName(exercise);
+    const category = this._categoryOf(exercise);
 
     let bestSetHtml = '';
-    if (exercise.bestSet) {
-      const bs = exercise.bestSet;
+    const best = exercise.bestSet ? formatSet(exercise.bestSet, category) : '';
+    if (best) {
       bestSetHtml = `
         <p class="hist-exercise__best-set">
           <i class="fa-solid fa-star" aria-hidden="true"></i>
-          ${t('session.best_set')} : ${escapeHtml(formatWeight(bs.weight))} × ${escapeHtml(formatNumber(bs.reps))}
+          ${t('session.best_set')} : ${escapeHtml(best)}
         </p>`;
     }
 
@@ -1180,7 +1182,7 @@ export default class HistoriquePage {
     // Les lignes de minuteur ne sont pas des séries : elles ne s'affichent pas.
     const setsHtml = (exercise.sets || [])
       .filter(set => set && set.type !== 'timer')
-      .map(set => this._setRowHtml(set))
+      .map(set => this._setRowHtml(set, category))
       .join('');
 
     // Le nom mène à la fiche de l'exercice s'il existe encore (un exercice
@@ -1205,21 +1207,25 @@ export default class HistoriquePage {
       </div>`;
   }
 
+  /** Catégorie d'un exercice de séance (fiche actuelle, sinon copie gardée). */
+  _categoryOf(exercise) {
+    return this._exercises.get(exercise?.exerciseId)?.category ?? exercise?.category;
+  }
+
   /**
-   * « 22,5 kg × 8 », ou « 45 s » pour une série à durée ; une série à
+   * Série en texte selon la catégorie de l'exercice (« 22,5 kg × 8 »,
+   * « +10 kg × 8 », « 12 réps », « 0:45 », « 5 km en 25:00 ») ; une série à
    * exécution contrôlée y joint ses durées (« 22,5 kg × 8 · 5 s »).
    */
-  _setValueText(set) {
-    const value = isDurationSet(set)
-      ? `${formatNumber(set.duration)} s`
-      : `${formatWeight(set.weight)} × ${formatNumber(Number(set.reps) || 0)}`;
+  _setValueText(set, category) {
+    const value = formatSet(set, category) || '—';
     const tempo = formatTempo(set);
     return tempo ? `${value} · ${tempo}` : value;
   }
 
-  _setRowHtml(set) {
+  _setRowHtml(set, category) {
     const abbr     = setTypeAbbr(set.type);
-    const valueStr = this._setValueText(set);
+    const valueStr = this._setValueText(set, category);
     const incomplete = !set.completed ? ' hist-set-row--incomplete' : '';
 
     let markHtml;
@@ -1322,7 +1328,7 @@ export default class HistoriquePage {
         const label = SET_TYPE_LABEL[set.type]
           ? t(SET_TYPE_LABEL[set.type])
           : t('history.share_set', { n: ++number });
-        lines.push(t('history.share_line', { label, value: this._setValueText(set) }));
+        lines.push(t('history.share_line', { label, value: this._setValueText(set, this._categoryOf(ex)) }));
       }
       if (ex.note) lines.push(t('history.share_note', { note: ex.note }));
     }
@@ -1600,7 +1606,7 @@ export default class HistoriquePage {
               <i class="fa-solid fa-trash" aria-hidden="true"></i>
             </button>
           </div>
-          <div class="hist-edit-sets" data-sets="${exIdx}">
+          <div class="hist-edit-sets" data-sets="${exIdx}" style="--hist-edit-cols:${this._editColumns(dex).length}">
             ${this._editSetsHtml(exIdx)}
           </div>
           <button type="button" class="hist-edit__add-set" data-edit="add-set" data-ex="${exIdx}">
@@ -1682,27 +1688,46 @@ export default class HistoriquePage {
     this.container.scrollTop = top;
   }
 
+  /**
+   * Colonnes de saisie d'un exercice de l'éditeur : celles de sa catégorie
+   * (comme l'écran de séance), plus celle de tout champ qu'une de ses séries
+   * renseigne déjà (gainage importé de Strong dans un exercice à charge,
+   * exercice remplacé par un autre de catégorie différente) : rien n'est caché.
+   */
+  _editColumns(dex) {
+    const cols  = setColumns(this._exercises.get(dex.exerciseId)?.category);
+    const shown = new Set(cols.map(col => col.field));
+    for (const field of SET_FIELDS) {
+      if (!shown.has(field) && dex.sets.some(s => !s.hidden && String(s[field] ?? '') !== '')) {
+        cols.push(ANY_FIELD_COLUMN(field));
+      }
+    }
+    return cols;
+  }
+
   /** Lignes des séries d'un exercice dans l'éditeur (minuteurs exclus). */
   _editSetsHtml(exIdx) {
-    const sets = this._draft.exercises[exIdx].sets;
+    const dex  = this._draft.exercises[exIdx];
+    const sets = dex.sets;
+    const cols = this._editColumns(dex);
     let number = 0;
+
+    const inputHtml = (col, set, si) => {
+      const attrs = col.kind === 'duration'
+        ? 'type="text" inputmode="numeric" maxlength="9" placeholder="0:00" autocomplete="off"'
+        : `type="number" inputmode="${col.inputmode}" min="0" step="${col.kind === 'integer' ? 1 : 'any'}" placeholder="—"`;
+      return `
+           <input class="form-input hist-edit-set__input" ${attrs} value="${escapeHtml(set[col.field] ?? '')}"
+                  data-field="${col.field}" data-ex="${exIdx}" data-si="${si}"
+                  aria-label="${escapeHtml(col.aria(number))}">`;
+    };
 
     const rows = sets.map((set, si) => {
       if (set.hidden) return '';
       number++;
       const done   = set.completed;
       const tempoText = formatTempoShort(set);
-      const fields = set.src && isDurationSet(set.src) && set.weight === '' && set.reps === ''
-        // Série à durée : rien à corriger ici, la durée est conservée.
-        ? `<span class="hist-edit-set__duration">${escapeHtml(formatNumber(set.src.duration))} s</span>`
-        : `<input class="form-input hist-edit-set__input" type="number" inputmode="decimal" min="0" step="any"
-                  placeholder="—" value="${escapeHtml(set.weight)}"
-                  data-field="weight" data-ex="${exIdx}" data-si="${si}"
-                  aria-label="${escapeHtml(t('history.edit_set_weight', { n: number }))}">
-           <input class="form-input hist-edit-set__input" type="number" inputmode="numeric" min="0" step="1"
-                  placeholder="—" value="${escapeHtml(set.reps)}"
-                  data-field="reps" data-ex="${exIdx}" data-si="${si}"
-                  aria-label="${escapeHtml(t('history.edit_set_reps', { n: number }))}">`;
+      const fields = cols.map(col => inputHtml(col, set, si)).join('');
 
       return `
         <div class="hist-edit-set${done ? '' : ' hist-edit-set--undone'}">
@@ -1732,8 +1757,7 @@ export default class HistoriquePage {
     return `
       <div class="hist-edit-sets__head" aria-hidden="true">
         <span></span>
-        <span>${t('session.col_kg')}</span>
-        <span>${t('session.col_reps')}</span>
+        ${cols.map(col => `<span>${escapeHtml(col.label)}</span>`).join('')}
         <span></span>
         <span></span>
       </div>
@@ -1742,7 +1766,9 @@ export default class HistoriquePage {
 
   _reRenderEditSets(exIdx) {
     const box = this.container.querySelector(`.hist-edit-sets[data-sets="${exIdx}"]`);
-    if (box) box.innerHTML = this._editSetsHtml(exIdx);
+    if (!box) return;
+    box.innerHTML = this._editSetsHtml(exIdx);
+    box.style.setProperty('--hist-edit-cols', String(this._editColumns(this._draft.exercises[exIdx]).length));
   }
 
   // ── Événements ─────────────────────────────────────────────────────────────
@@ -1762,8 +1788,10 @@ export default class HistoriquePage {
       el.removeAttribute('aria-invalid');
 
       const exIdx = Number(el.dataset.ex);
-      if (field === 'weight' || field === 'reps') {
+      if (SET_FIELDS.includes(field)) {
         const set = draft.exercises[exIdx]?.sets[Number(el.dataset.si)];
+        // Durée tapée comme à l'écran de séance : chiffres remplis par la droite
+        if (field === 'duration') el.value = typingClock(el.value);
         if (set) set[field] = el.value;
       } else if (field === 'note') {
         if (draft.exercises[exIdx]) draft.exercises[exIdx].note = el.value;
@@ -1806,10 +1834,7 @@ export default class HistoriquePage {
           // Mêmes valeurs que la dernière série ; cochée, puisqu'on corrige
           // une séance déjà faite.
           const last = [...sets].reverse().find(s => !s.hidden);
-          sets.push(blankSet({
-            weight: last ? last.weight : '',
-            reps:   last ? last.reps : '',
-          }));
+          sets.push(blankSet(last ? Object.fromEntries(SET_FIELDS.map(f => [f, last[f] ?? ''])) : {}));
           this._reRenderEditSets(exIdx);
           break;
         }
@@ -1913,7 +1938,7 @@ export default class HistoriquePage {
         // Le nouvel exercice est en bas : on l'amène à l'écran, prêt à saisir
         const block = this.container.querySelector(`[data-ex-block="${draft.exercises.length - 1}"]`);
         block?.scrollIntoView({ block: 'center' });
-        block?.querySelector('[data-field="weight"]')?.focus({ preventScroll: true });
+        block?.querySelector('.hist-edit-set__input')?.focus({ preventScroll: true });
       },
     });
   }
@@ -1952,7 +1977,7 @@ export default class HistoriquePage {
     const unreadable = [...this.container.querySelectorAll('.hist-edit-page input')]
       .find(input => input.validity.badInput);
     if (unreadable) {
-      const isSet = unreadable.dataset.field === 'weight' || unreadable.dataset.field === 'reps';
+      const isSet = SET_FIELDS.includes(unreadable.dataset.field);
       return { error: t(isSet ? 'history.edit_error_set' : 'history.edit_error_duration'), field: unreadable };
     }
 
@@ -1998,10 +2023,12 @@ export default class HistoriquePage {
           sets.push(dset.src);   // minuteur : réécrit tel quel, à sa place
           continue;
         }
-        const weight = parseAmount(dset.weight);
-        const reps   = parseAmount(dset.reps, { integer: true });
-        if (weight === null || reps === null) {
-          const field = weight === null ? 'weight' : 'reps';
+        const weight   = parseAmount(dset.weight);
+        const reps     = parseAmount(dset.reps, { integer: true });
+        const distance = parseAmount(dset.distance);
+        const duration = durationFromDigits(dset.duration);
+        if (weight === null || reps === null || distance === null) {
+          const field = weight === null ? 'weight' : reps === null ? 'reps' : 'distance';
           return {
             error: t('history.edit_error_set'),
             field: $(`[data-field="${field}"][data-ex="${exIdx}"][data-si="${si}"]`),
@@ -2009,12 +2036,15 @@ export default class HistoriquePage {
         }
         const saved = {
           isPR: false,           // série ajoutée ; recalculé de toute façon
-          ...dset.src,           // champs non modifiables conservés (duration…)
+          ...dset.src,           // champs non modifiables conservés (rest…)
           type:      dset.type,
           weight,
           reps,
           completed: dset.completed,
         };
+        // Durée et distance : absentes plutôt qu'à 0, comme à l'écran de séance
+        if (duration > 0) saved.duration = duration; else delete saved.duration;
+        if (distance > 0) saved.distance = distance; else delete saved.distance;
         // Durées : celles du brouillon pour un type à durée, aucune sinon
         if (isTempoType(dset.type)) saved.tempo = normalizeTempo(dset.type, dset.tempo);
         else delete saved.tempo;

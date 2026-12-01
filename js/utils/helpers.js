@@ -222,16 +222,25 @@ export function fromDateInputValue(str) {
 // ── Semaines ─────────────────────────────────────────────────
 
 /**
- * Retourne le début de semaine (lundi à 00:00:00.000) d'un timestamp.
- * @param {number} timestamp
- * @returns {number} Timestamp du lundi de la semaine (ms)
+ * Premier jour de la semaine choisi dans les réglages
+ * (`profile.settings.firstDayOfWeek`) : 0 = dimanche, 1 = lundi (défaut).
+ * @param {object} [profile]
+ * @returns {0|1}
  */
-export function startOfWeek(timestamp) {
+export function firstDayOfWeek(profile) {
+  return Number(profile?.settings?.firstDayOfWeek) === 0 ? 0 : 1;
+}
+
+/**
+ * Retourne le début de semaine (00:00:00.000) d'un timestamp.
+ * @param {number} timestamp
+ * @param {0|1} [firstDay=1] - 1 = la semaine commence le lundi, 0 = le dimanche
+ * @returns {number} Timestamp du premier jour de la semaine (ms)
+ */
+export function startOfWeek(timestamp, firstDay = 1) {
   const d = new Date(timestamp);
   // getDay() : 0 = dimanche, 1 = lundi, …, 6 = samedi
-  const day = d.getDay();
-  // Décalage pour ramener au lundi (iso week : lundi = 1er jour)
-  const diff = (day === 0 ? -6 : 1 - day);
+  const diff = -((d.getDay() - firstDay + 7) % 7);
   d.setDate(d.getDate() + diff);
   d.setHours(0, 0, 0, 0);
   return d.getTime();
@@ -248,10 +257,11 @@ export function startOfWeek(timestamp) {
  *
  * @param {number} [count=8]
  * @param {number} [now=Date.now()]
+ * @param {0|1} [firstDay=1] - premier jour de la semaine (voir startOfWeek)
  * @returns {{start: number, end: number}[]}
  */
-export function getLastWeeks(count = 8, now = Date.now()) {
-  const currentWeekStart = startOfWeek(now);
+export function getLastWeeks(count = 8, now = Date.now(), firstDay = 1) {
+  const currentWeekStart = startOfWeek(now, firstDay);
   const weeks = [];
   for (let i = count - 1; i >= 0; i--) {
     const start = addDays(currentWeekStart, -7 * i);

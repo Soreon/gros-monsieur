@@ -1126,11 +1126,12 @@
   color: var(--text-secondary);
 }
 
-/* Colonnes : type | kg | réps | cochée | supprimer */
+/* Colonnes : type | champs de la catégorie (kg, réps, durée, km…) | cochée | supprimer.
+   --hist-edit-cols (posé sur .hist-edit-sets) : nombre de champs de saisie. */
 .hist-edit-sets__head,
 .hist-edit-set {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr) 44px 44px;
+  grid-template-columns: 44px repeat(var(--hist-edit-cols, 2), minmax(0, 1fr)) 44px 44px;
   gap: var(--space-2);
   align-items: center;
 }
@@ -1195,14 +1196,6 @@
   padding: var(--space-2);
   text-align: center;
   font-weight: var(--fw-medium);
-  font-variant-numeric: tabular-nums;
-}
-
-/* Série à durée (gainage…) : la durée, non modifiable, à la place des champs */
-.hist-edit-set__duration {
-  grid-column: 2 / 4;
-  text-align: center;
-  color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
 

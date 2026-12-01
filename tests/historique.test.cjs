@@ -250,7 +250,8 @@ module.exports = [
       assert.strictEqual(await page.inputValue('#hist-edit-hours'), '1');
       assert.strictEqual(await page.inputValue('#hist-edit-minutes'), '2');
       assert.strictEqual(await page.inputValue('#hist-edit-time'), '18:00');
-      assert.match(await page.locator('.hist-edit-set__duration').innerText(), /45 s/);
+      // Série à durée dans un exercice à charge : colonne DURÉE ajoutée, modifiable
+      assert.strictEqual(await page.inputValue(input('duration', 0, 3)), '0:45');
       await assertTargets(page, '.hist-edit-page');
       await shot(h, 'historique-editeur-sombre');
 

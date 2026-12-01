@@ -443,7 +443,7 @@ module.exports = [
         'Note : coudes serrés',
         '',
         squatName,
-        'Série 1 : 45 s',
+        'Série 1 : 0:45',
         'Échec : 1 000 kg × 1',
       ]);
       assert.ok(!/[\u00A0\u202F]/.test(shared[0].text), 'aucune espace insécable dans le texte partagé');
