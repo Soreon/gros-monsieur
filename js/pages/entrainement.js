@@ -38,7 +38,6 @@ import { t, tn, getLocale } from '../i18n.js';
 import {
   uid,
   formatDateShort,
-  formatNumber,
   escapeHtml,
   colorForId,
   normalize,
@@ -61,6 +60,18 @@ import { openPageLayer } from '../back.js';
 import { navigate } from '../router.js';
 import { getState, subscribe, unsubscribe } from '../store.js';
 import { EXAMPLE_ROUTINES, exampleExercises } from '../data/routines-exemples.js';
+import {
+  SET_FIELDS,
+  setColumns,
+  fieldValue,
+  formatSet,
+  formatFieldValue,
+  parseFieldValue,
+  parseDuration,
+  typingClock,
+  durationFromDigits,
+  setTypeAbbr,
+} from '../utils/set-fields.js';
 
 /** Durée d'un minuteur quand le profil n'en fixe pas (secondes). */
 const DEFAULT_REST_SECONDS = 90;
@@ -138,6 +149,18 @@ export function relativeDayLabel(timestamp, now = Date.now()) {
   }
 }
 
+/**
+ * Valeur d'un champ de série telle qu'on l'écrit dans son champ texte :
+ * horloge pour une durée, séparateur décimal de la langue active sinon
+ * (même rendu que l'écran de séance).
+ */
+function fieldText(field, value) {
+  const text = formatFieldValue(field, value);
+  if (field === 'duration' || !text.includes('.')) return text;
+  const sep = (1.5).toLocaleString(getLocale()).charAt(1) || '.';
+  return text.replace('.', sep);
+}
+
 // ---------------------------------------------------------------------------
 // Partage d'une routine en texte, et lecture de ce même texte
 // ---------------------------------------------------------------------------
@@ -165,9 +188,11 @@ const TAG_TYPES = { W: 'warmup', D: 'drop', F: 'failure' };
 /**
  * @param {{ name: string, note?: string, exercises: Array }} routine
  * @param {(exerciseId: string) => string|null} nameOf - nom de l'exercice, null s'il n'existe plus
+ * @param {(exerciseId: string) => string|undefined} [categoryOf] - catégorie de l'exercice
+ *   (forme des séries : « +10 kg × 8 », « 1:30 », « 5 km en 25:00 »… voir formatSet)
  * @returns {string}
  */
-export function routineToText(routine, nameOf) {
+export function routineToText(routine, nameOf, categoryOf = () => undefined) {
   const lines = [String(routine.name ?? '').trim()];
   const noteLines = (text) => String(text ?? '').split('\n').map((l) => l.trim()).filter(Boolean);
   for (const line of noteLines(routine.note)) lines.push(`> ${line}`);
@@ -186,12 +211,7 @@ export function routineToText(routine, nameOf) {
         continue;
       }
       const tag = TYPE_TAGS[set.type] ? `[${TYPE_TAGS[set.type]}] ` : '';
-      const weight = Number(set.weight) || 0;
-      const reps = Number(set.reps) || 0;
-      let body = '—';
-      if (weight > 0 && reps > 0) body = `${formatNumber(weight)} kg × ${reps}`;
-      else if (weight > 0) body = `${formatNumber(weight)} kg`;
-      else if (reps > 0) body = `${reps} ${t('workout.share_reps')}`;
+      const body = formatSet(set, categoryOf(entry.exerciseId)) || '—';
       lines.push(`   - ${tag}${body}`);
     }
   }
@@ -247,13 +267,23 @@ export function parseRoutineText(text, restDefault = DEFAULT_REST_SECONDS) {
         type = TAG_TYPES[tag[1].toUpperCase()];
         body = body.slice(tag[0].length);
       }
+      // Formes de formatSet : « 60 kg × 8 », « +10 kg × 8 », « −20 kg × 8 »
+      // (le signe vient de la catégorie, il n'est pas stocké), « 12 réps »,
+      // « 1:30 », « 5 km en 25:00 ».
       const w = body.match(/(\d+(?:[.,]\d+)?)\s*kg/i);
       const r = body.match(/[×x*]\s*(\d+)/i) ?? body.match(/(\d+)\s*r[ée]ps?/i);
-      current.sets.push({
+      const km = body.match(/(\d+(?:[.,]\d+)?)\s*km/i);
+      const clock = body.match(/\d+(?::\d{1,2}){1,2}/);
+      const parsed = {
         type,
         weight: w ? parseFloat(w[1].replace(',', '.')) || 0 : 0,
         reps: r ? parseInt(r[1], 10) || 0 : 0,
-      });
+      };
+      const distance = km ? parseFloat(km[1].replace(',', '.')) || 0 : 0;
+      const duration = clock ? parseDuration(clock[0]) ?? 0 : 0;
+      if (distance > 0) parsed.distance = distance;
+      if (duration > 0) parsed.duration = duration;
+      current.sets.push(parsed);
     }
   }
 
@@ -526,6 +556,26 @@ export default class EntrainementPage {
   /** « 3 séries » — les minuteurs intercalés ne sont pas des séries. */
   _setsLabel(entry) {
     return tn('workout.sets_count', this._setsCount(entry));
+  }
+
+  /**
+   * Valeurs cibles des séries, selon la catégorie de l'exercice (formatSet) :
+   * « 60 kg × 8 · 60 kg × 8 · W 40 kg × 10 », « 1:00 · 1:30 », « 5 km en 25:00 ».
+   * Séparateur « · » : la virgule est le séparateur décimal en français.
+   * Les séries sans valeur ne sont pas citées ; '' si aucune n'en a.
+   */
+  _setsValuesText(entry, info = this._entryInfo(entry)) {
+    const category = info.exercise?.category;
+    return (entry.sets ?? [])
+      .filter(set => set.type !== 'timer')
+      .map(set => {
+        const text = formatSet(set, category);
+        if (!text) return '';
+        const abbr = setTypeAbbr(set.type);
+        return abbr ? `${abbr} ${text}` : text;
+      })
+      .filter(Boolean)
+      .join(' · ');
   }
 
   /** « Dernière : il y a 3 jours » (détail). */
@@ -862,6 +912,7 @@ export default class EntrainementPage {
       : entries.map(entry => {
           const info = this._entryInfo(entry);
           const sub = info.missing ? t('workout.exercise_deleted_hint') : this._setsLabel(entry);
+          const values = info.missing ? '' : this._setsValuesText(entry, info);
           return `
             <div class="routine-detail__exercise-row${info.missing ? ' routine-detail__exercise-row--missing' : ''}">
               ${this._entryIconHtml(entry, info, 'routine-detail__exercise-icon')}
@@ -871,6 +922,7 @@ export default class EntrainementPage {
                   ${this._archivedBadgeHtml(info)}
                 </div>
                 <div class="routine-detail__exercise-sets">${escapeHtml(sub)}</div>
+                ${values ? `<div class="routine-detail__exercise-values">${escapeHtml(values)}</div>` : ''}
               </div>
             </div>`;
         }).join('');
@@ -1140,16 +1192,14 @@ export default class EntrainementPage {
     if (info.missing) return;
     if (!Array.isArray(exEntry.sets)) exEntry.sets = [];
     const sets = exEntry.sets;
+    // Colonnes selon la catégorie de l'exercice, comme sur l'écran de séance :
+    // KG / +KG / −KG et RÉPS, RÉPS seules, DURÉE (mm:ss), ou KM et DURÉE.
+    const columns = setColumns(info.exercise?.category);
 
     /** Numéro affiché d'une série : son rang parmi les séries, minuteurs exclus. */
     const setNumber = (si) => sets.slice(0, si + 1).filter(s => s.type !== 'timer').length;
 
-    const typeLabel = (set, si) => {
-      if (set.type === 'warmup')  return 'W';
-      if (set.type === 'drop')    return 'D';
-      if (set.type === 'failure') return 'F';
-      return String(setNumber(si));
-    };
+    const typeLabel = (set, si) => setTypeAbbr(set.type) || String(setNumber(si));
 
     const typeClass = (set) => {
       if (set.type === 'warmup')  return 'type-warmup';
@@ -1182,36 +1232,26 @@ export default class EntrainementPage {
         </div>`;
       }
       const n = setNumber(si);
+      const label = typeLabel(set, si);
+      // Champs texte, comme l'écran de séance : séparateur décimal de la
+      // langue, répétitions en chiffres seuls, durée « mm:ss » remplie par la
+      // droite pendant la frappe (voir onInput et la sortie du champ).
+      const inputsHtml = columns.map((col) => {
+        const common = `class="sets-editor__input input" autocomplete="off" placeholder="—"
+            value="${escapeHtml(fieldText(col.field, set[col.field]))}"
+            aria-label="${escapeHtml(col.aria(label))}"
+            data-field="${col.field}" data-si="${si}"`;
+        if (col.kind === 'duration') return `<input type="text" inputmode="numeric" maxlength="9" ${common}>`;
+        if (col.kind === 'integer') return `<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" ${common}>`;
+        return `<input type="text" inputmode="decimal" maxlength="8" ${common}>`;
+      }).join('');
       return `
         <div class="sets-editor__set-row" data-si="${si}">
           <button type="button" class="sets-editor__set-type ${typeClass(set)}" data-action="show-set-type-picker" data-si="${si}"
                   aria-haspopup="menu" aria-label="${escapeHtml(t('workout.set_type_of', { n }))}">
-            ${typeLabel(set, si)}
+            ${escapeHtml(label)}
           </button>
-          <input
-            class="sets-editor__input input"
-            type="number"
-            min="0"
-            step="0.5"
-            inputmode="decimal"
-            value="${set.weight > 0 ? escapeHtml(set.weight) : ''}"
-            placeholder="—"
-            aria-label="${escapeHtml(t('session.col_kg'))}"
-            data-field="weight"
-            data-si="${si}"
-          >
-          <input
-            class="sets-editor__input input"
-            type="number"
-            min="0"
-            step="1"
-            inputmode="numeric"
-            value="${set.reps > 0 ? escapeHtml(set.reps) : ''}"
-            placeholder="—"
-            aria-label="${escapeHtml(t('session.col_reps'))}"
-            data-field="reps"
-            data-si="${si}"
-          >
+          ${inputsHtml}
           <button type="button" class="btn btn--icon sets-editor__remove" data-action="remove-set" data-si="${si}" aria-label="${escapeHtml(t('session.delete_set'))}">
             <i class="fa-solid fa-xmark" aria-hidden="true"></i>
           </button>
@@ -1232,8 +1272,7 @@ export default class EntrainementPage {
         <div class="sets-editor__body">
           <div class="sets-editor__cols-header">
             <span class="sets-editor__col-side">${t('session.col_set')}</span>
-            <span class="sets-editor__col-value">${t('session.col_kg')}</span>
-            <span class="sets-editor__col-value">${t('session.col_reps')}</span>
+            ${columns.map(col => `<span class="sets-editor__col-value">${escapeHtml(col.label)}</span>`).join('')}
             <span class="sets-editor__col-side"></span>
           </div>
           <div id="wk-sets-rows">${rowsHtml()}</div>
@@ -1253,11 +1292,31 @@ export default class EntrainementPage {
         const field = e.target.dataset.field;
         const si = parseInt(e.target.dataset.si, 10);
         if (!field || isNaN(si) || !sets[si]) return;
-        const val = parseFloat(e.target.value) || 0;
-        if (field === 'weight')   sets[si].weight = val;
-        if (field === 'reps')     sets[si].reps   = val;
-        // Champ vidé : la durée par défaut (celle qu'annonce le champ vide)
-        if (field === 'duration') sets[si].duration = val >= 1 ? Math.round(val) : this._restDefault;
+        const set = sets[si];
+        // Ligne de minuteur : sa durée de repos, en secondes. Champ vidé : la
+        // durée par défaut (celle qu'annonce le champ vide).
+        if (set.type === 'timer') {
+          const val = parseFloat(e.target.value) || 0;
+          if (field === 'duration') set.duration = val >= 1 ? Math.round(val) : this._restDefault;
+          return;
+        }
+        if (!SET_FIELDS.includes(field)) return;
+        if (field === 'duration') {
+          // Les chiffres tapés se rangent par la droite : 1, 3, 0 → 1:30
+          const shown = typingClock(e.target.value);
+          if (e.target.value !== shown) e.target.value = shown;
+        } else {
+          // Répétitions : chiffres seuls ; poids / distance : un seul séparateur
+          const clean = field === 'reps'
+            ? e.target.value.replace(/\D/g, '')
+            : e.target.value.replace(/[^0-9.,]/g, '').replace(/([.,].*)[.,]/g, '$1');
+          if (clean !== e.target.value) e.target.value = clean;
+        }
+        const val = parseFieldValue(field, e.target.value);
+        // Poids et répétitions toujours présents (forme historique d'une série
+        // de routine) ; durée et distance seulement quand elles sont fixées.
+        if (val > 0 || field === 'weight' || field === 'reps') set[field] = val;
+        else delete set[field];
       },
       onClick: (e) => {
         const target = e.target.closest('[data-action]');
@@ -1270,12 +1329,14 @@ export default class EntrainementPage {
           return;
         }
         if (action === 'add-set') {
+          // La nouvelle série reprend les valeurs de la précédente (tous les
+          // champs : une durée ou une distance se recopie aussi).
           const lastSet = [...sets].reverse().find(s => s.type !== 'timer');
-          sets.push({
-            type: 'normal',
-            reps: lastSet ? lastSet.reps : 0,
-            weight: lastSet ? lastSet.weight : 0,
-          });
+          const added = { type: 'normal', reps: 0, weight: 0 };
+          for (const field of SET_FIELDS) {
+            if (fieldValue(lastSet, field) > 0) added[field] = fieldValue(lastSet, field);
+          }
+          sets.push(added);
           refreshRows();
           return;
         }
@@ -1291,6 +1352,16 @@ export default class EntrainementPage {
       },
     });
     if (!el) return;
+
+    // Sortie d'un champ de durée : « 0:90 » tapé devient « 1:30 ». Écouteur
+    // posé sur la feuille (détruite à la fermeture), pas sur l'overlay partagé.
+    el.querySelector('.sets-editor')?.addEventListener('focusout', (e) => {
+      const input = e.target;
+      if (input?.dataset?.field !== 'duration' || !input.classList.contains('sets-editor__input')) return;
+      if (sets[Number(input.dataset.si)]?.type === 'timer') return;
+      const shown = formatFieldValue('duration', durationFromDigits(input.value));
+      if (input.value !== shown) input.value = shown;
+    });
 
     // Seules les lignes sont redessinées : la feuille ne rejoue pas son
     // animation d'ouverture et garde son défilement.
@@ -1799,7 +1870,11 @@ export default class EntrainementPage {
    * à la main.
    */
   async _shareRoutine(routine) {
-    const text = routineToText(routine, (exerciseId) => this._exerciseById.get(exerciseId)?.name ?? null);
+    const text = routineToText(
+      routine,
+      (exerciseId) => this._exerciseById.get(exerciseId)?.name ?? null,
+      (exerciseId) => this._exerciseById.get(exerciseId)?.category,
+    );
 
     if (typeof navigator.share === 'function') {
       try {

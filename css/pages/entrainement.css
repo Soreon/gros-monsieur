@@ -607,6 +607,15 @@ textarea.routine-prompt__input {
   margin-top: 2px;
 }
 
+/* Valeurs cibles des séries (« 60 kg × 8 · 1:30 ») : sous le nombre de séries */
+.routine-detail__exercise-values {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  margin-top: 2px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 /* -------------------------------------------------------------------
    Sticky "Start Routine" button wrapper
    ------------------------------------------------------------------- */

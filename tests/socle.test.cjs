@@ -1084,8 +1084,10 @@ module.exports = [
       assert.strictEqual(await page.locator('.set-type-menu button').count(), 4);
       assert.strictEqual(await page.locator('.set-type-menu hr').count(), 0);
 
-      // Appui à l'extérieur : fermé sans action
-      await page.touchscreen.tap(330, 700);
+      // Appui à l'extérieur : fermé sans action. Sur le titre de la page, qui
+      // est inerte (un point fixe tombait sur une carte de l'onglet).
+      const title = await page.locator('#page-container .page-title').first().boundingBox();
+      await page.touchscreen.tap(title.x + 10, title.y + title.height / 2);
       await settle(page);
       assert.strictEqual(await page.locator('.set-type-menu').count(), 0);
       assert.strictEqual(await page.evaluate(() => window.__menu.length), 3);

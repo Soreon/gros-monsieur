@@ -263,7 +263,6 @@ export default {
   /* Partage et import en texte */
   'workout.share_routine':     'Partager la routine',
   'workout.share_rest':        'repos',
-  'workout.share_reps':        'réps',
   'workout.share_footer':      'Routine partagée depuis Gros Monsieur',
   'workout.share_copied':      'Routine copiée dans le presse-papiers',
   'workout.share_manual_title':'Texte de la routine',
