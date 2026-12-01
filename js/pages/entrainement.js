@@ -54,7 +54,7 @@ import { openModal, closeModal } from '../components/modal.js';
 import { confirmDialog, choiceDialog, alertDialog } from '../components/dialog.js';
 import { showToast } from '../components/toast.js';
 import { openExercisePicker } from '../components/exercise-picker.js';
-import { openSetTypeMenu } from '../components/set-type-menu.js';
+import { openSetTypeMenu, openTempoEditor } from '../components/set-type-menu.js';
 import { openPageLayer } from '../back.js';
 import { navigate } from '../router.js';
 import { getState, subscribe, unsubscribe } from '../store.js';
@@ -70,6 +70,12 @@ import {
   typingClock,
   durationFromDigits,
   setTypeAbbr,
+  isTempoType,
+  tempoPhases,
+  normalizeTempo,
+  applySetType,
+  formatTempo,
+  formatTempoShort,
 } from '../utils/set-fields.js';
 
 /** Durée d'un minuteur quand le profil n'en fixe pas (secondes). */
@@ -181,8 +187,21 @@ function fieldText(field, value) {
 // première ligne est le nom, « N. » ouvre un exercice, « - » une série,
 // « > » une note. La lecture accepte les mots français et anglais.
 
-const TYPE_TAGS = { warmup: 'W', drop: 'D', failure: 'F' };
-const TAG_TYPES = { W: 'warmup', D: 'drop', F: 'failure' };
+// Étiquettes des types de série. Les types à durée y joignent leurs
+// secondes : « [N5] », « [I10] », « [M3-1-3] » (positive, maintien, négative).
+const TYPE_TAGS = {
+  warmup: 'W', drop: 'D', failure: 'F',
+  positive: 'P', negative: 'N', isometric: 'I', tempo: 'M',
+};
+const TAG_TYPES = Object.fromEntries(Object.entries(TYPE_TAGS).map(([type, tag]) => [tag, type]));
+
+/** Étiquette d'une série : « [D] », « [N5] », « [M3-1-3] » ; '' pour une normale. */
+function setTag(set) {
+  const tag = TYPE_TAGS[set.type];
+  if (!tag) return '';
+  const tempo = normalizeTempo(set.type, set.tempo);
+  return `[${tag}${tempo ? Object.values(tempo).join('-') : ''}] `;
+}
 
 /**
  * @param {{ name: string, note?: string, exercises: Array }} routine
@@ -209,9 +228,8 @@ export function routineToText(routine, nameOf, categoryOf = () => undefined) {
         lines.push(`   - ${t('workout.share_rest')} ${Math.round(Number(set.duration) || 0)} s`);
         continue;
       }
-      const tag = TYPE_TAGS[set.type] ? `[${TYPE_TAGS[set.type]}] ` : '';
       const body = formatSet(set, categoryOf(entry.exerciseId)) || '—';
-      lines.push(`   - ${tag}${body}`);
+      lines.push(`   - ${setTag(set)}${body}`);
     }
   }
   lines.push('', `(${t('workout.share_footer')})`);
@@ -261,10 +279,16 @@ export function parseRoutineText(text, restDefault = DEFAULT_REST_SECONDS) {
         continue;
       }
       let type = 'normal';
-      const tag = body.match(/^\[([WDF])\]\s*/i);
+      let tempo = null;
+      const tag = body.match(/^\[([WDFPNIM])\s*((?:\d+\s*-\s*)*\d+)?\s*s?\]\s*/i);
       if (tag) {
         type = TAG_TYPES[tag[1].toUpperCase()];
         body = body.slice(tag[0].length);
+        // Secondes dans l'ordre des phases du type (une seule, ou trois pour le mixte)
+        if (isTempoType(type)) {
+          const secs = (tag[2] ?? '').split('-').map((s) => parseInt(s, 10)).filter(Number.isFinite);
+          tempo = normalizeTempo(type, Object.fromEntries(tempoPhases(type).map((p, i) => [p, secs[i]])));
+        }
       }
       // Formes de formatSet : « 60 kg × 8 », « +10 kg × 8 », « −20 kg × 8 »
       // (le signe vient de la catégorie, il n'est pas stocké), « 12 réps »,
@@ -282,6 +306,7 @@ export function parseRoutineText(text, restDefault = DEFAULT_REST_SECONDS) {
       const duration = clock ? parseDuration(clock[0]) ?? 0 : 0;
       if (distance > 0) parsed.distance = distance;
       if (duration > 0) parsed.duration = duration;
+      if (tempo) parsed.tempo = tempo;
       current.sets.push(parsed);
     }
   }
@@ -568,7 +593,9 @@ export default class EntrainementPage {
     return (entry.sets ?? [])
       .filter(set => set.type !== 'timer')
       .map(set => {
-        const text = formatSet(set, category);
+        // Série à durée : ses durées entre parenthèses (« N 60 kg × 8 (5 s) »)
+        const tempo = formatTempo(set);
+        const text = [formatSet(set, category), tempo && `(${tempo})`].filter(Boolean).join(' ');
         if (!text) return '';
         const abbr = setTypeAbbr(set.type);
         return abbr ? `${abbr} ${text}` : text;
@@ -1199,12 +1226,7 @@ export default class EntrainementPage {
 
     const typeLabel = (set, si) => setTypeAbbr(set.type) || String(setNumber(si));
 
-    const typeClass = (set) => {
-      if (set.type === 'warmup')  return 'type-warmup';
-      if (set.type === 'drop')    return 'type-drop';
-      if (set.type === 'failure') return 'type-failure';
-      return 'type-normal';
-    };
+    const typeClass = (set) => `type-${setTypeAbbr(set.type) ? set.type : 'normal'}`;
 
     const renderSetRow = (set, si) => {
       if (set.type === 'timer') {
@@ -1243,11 +1265,13 @@ export default class EntrainementPage {
         if (col.kind === 'integer') return `<input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" ${common}>`;
         return `<input type="text" inputmode="decimal" maxlength="8" ${common}>`;
       }).join('');
+      // Série à durée (positive, négative…) : ses durées sous la lettre
+      const tempoText = formatTempoShort(set);
       return `
         <div class="sets-editor__set-row" data-si="${si}">
-          <button type="button" class="sets-editor__set-type ${typeClass(set)}" data-action="show-set-type-picker" data-si="${si}"
+          <button type="button" class="sets-editor__set-type ${typeClass(set)}${tempoText ? ' sets-editor__set-type--tempo' : ''}" data-action="show-set-type-picker" data-si="${si}"
                   aria-haspopup="menu" aria-label="${escapeHtml(t('workout.set_type_of', { n }))}">
-            ${escapeHtml(label)}
+            <span class="sets-editor__set-type-letter">${escapeHtml(label)}</span>${tempoText ? `<span class="sets-editor__set-tempo">${escapeHtml(tempoText)}</span>` : ''}
           </button>
           ${inputsHtml}
           <button type="button" class="btn btn--icon sets-editor__remove" data-action="remove-set" data-si="${si}" aria-label="${escapeHtml(t('session.delete_set'))}">
@@ -1370,15 +1394,38 @@ export default class EntrainementPage {
 
     // Menu partagé : il se pose au-dessus de la modale (l'ancien popup maison
     // s'ouvrait derrière elle, invisible).
+    // Durées d'une série à durée, appliquées à chaque appui sur − / +
+    const editTempo = (si) => {
+      const set = sets[si];
+      const anchor = el.querySelector(`.sets-editor__set-type[data-si="${si}"]`);
+      if (!set || !anchor) return;
+      this._setTypeMenu = openTempoEditor(anchor, {
+        type: set.type,
+        tempo: set.tempo,
+        onChange: (tempo) => {
+          if (sets[si] !== set || !isTempoType(set.type)) return;
+          set.tempo = tempo;
+          refreshRows();
+        },
+      });
+    };
+
     const showSetTypeMenu = (btn, si) => {
       this._setTypeMenu = openSetTypeMenu(btn, {
         setNumber: setNumber(si),
         current: sets[si].type || 'normal',
+        tempo: sets[si].tempo,
         onType: (type) => {
-          if (!sets[si]) return;
-          sets[si].type = type;
+          const set = sets[si];
+          if (!set) return;
+          const wasType = set.type;
+          // Durées proposées : celles de la série du même type la plus proche au-dessus
+          applySetType(set, type, sets.slice(0, si).reverse());
           refreshRows();
+          // Nouveau type à durée : on règle aussitôt ses durées
+          if (isTempoType(type) && type !== wasType) editTempo(si);
         },
+        onTempo: () => editTempo(si),
         onAddTimer: () => {
           if (!sets[si]) return;
           if (sets[si + 1]?.type === 'timer') {

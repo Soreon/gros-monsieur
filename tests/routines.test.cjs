@@ -489,7 +489,8 @@ module.exports = [
       await page.waitForSelector('.set-type-menu');
       assert.deepStrictEqual(
         await page.locator('.set-type-menu .set-type-menu__label').allInnerTexts(),
-        ['Normale', 'Échauffement', 'Série dégressive', 'Échec', 'Ajouter un minuteur']);
+        ['Normale', 'Échauffement', 'Série dégressive', 'Échec', 'Positive (concentrique)',
+          'Négative (excentrique)', 'Sous tension (isométrique)', 'Mixte', 'Ajouter un minuteur']);
       const onTop = await page.evaluate(() =>
         [...document.querySelectorAll('.set-type-menu button')].every((btn) => {
           const r = btn.getBoundingClientRect();

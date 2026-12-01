@@ -1135,7 +1135,8 @@ module.exports = [
       await openMenu(page, { current: 'warmup' });
       assert.deepStrictEqual(
         await page.locator('.set-type-menu .set-type-menu__label').allInnerTexts(),
-        ['Normale', 'Échauffement', 'Série dégressive', 'Échec', 'Ajouter un minuteur', 'Supprimer la série']
+        ['Normale', 'Échauffement', 'Série dégressive', 'Échec', 'Positive (concentrique)',
+          'Négative (excentrique)', 'Sous tension (isométrique)', 'Mixte', 'Ajouter un minuteur', 'Supprimer la série']
       );
       assert.strictEqual(
         await page.locator('.set-type-menu [aria-checked="true"]').getAttribute('data-type'), 'warmup');
@@ -1162,7 +1163,7 @@ module.exports = [
 
       // Entrées optionnelles : seulement les types
       await openMenu(page, { timer: false, del: false });
-      assert.strictEqual(await page.locator('.set-type-menu button').count(), 4);
+      assert.strictEqual(await page.locator('.set-type-menu button').count(), 8);
       assert.strictEqual(await page.locator('.set-type-menu hr').count(), 0);
 
       // Appui à l'extérieur : fermé sans action. Sur le titre de la page, qui

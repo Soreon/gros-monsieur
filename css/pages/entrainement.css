@@ -1205,6 +1205,26 @@ button.editor-exercise-item__main:active {
 .sets-editor__set-type.type-drop    { color: var(--set-d); }
 .sets-editor__set-type.type-failure { color: var(--set-f); }
 .sets-editor__set-type.type-normal  { color: var(--text); }
+.sets-editor__set-type.type-positive,
+.sets-editor__set-type.type-negative,
+.sets-editor__set-type.type-isometric,
+.sets-editor__set-type.type-tempo   { color: var(--set-t); }
+
+/* Série à durée : la lettre, et ses durées dessous (« 5s », « 3·1·3 ») */
+.sets-editor__set-type--tempo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  line-height: 1;
+}
+.sets-editor__set-type--tempo .sets-editor__set-type-letter { font-size: 16px; }
+.sets-editor__set-tempo {
+  font-size: 10px;
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
+}
 
 /* -------------------------------------------------------------------
    Weight / reps numeric inputs

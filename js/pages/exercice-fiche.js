@@ -67,6 +67,7 @@ import {
   formatClock,
   setTypeAbbr,
   isNumberedSet,
+  formatTempo,
 } from '../utils/set-fields.js';
 import { loadExerciseInstructions, instructionLang } from '../data/exercise-instructions.js';
 import {
@@ -411,9 +412,13 @@ function periodStart(period, now = Date.now()) {
 }
 
 const SET_TYPE_LABEL = {
-  warmup:  'session.set_type_warmup',
-  drop:    'session.set_type_drop',
-  failure: 'session.set_type_failure',
+  warmup:    'session.set_type_warmup',
+  drop:      'session.set_type_drop',
+  failure:   'session.set_type_failure',
+  positive:  'session.set_type_positive',
+  negative:  'session.set_type_negative',
+  isometric: 'session.set_type_isometric',
+  tempo:     'session.set_type_tempo',
 };
 
 const RECORD_LABEL = {
@@ -759,7 +764,7 @@ export default class ExerciceFiche {
       return `
         <li class="ex-set${isPR ? ' ex-set--pr' : ''}${set.completed ? '' : ' ex-set--incomplete'}">
           ${typeHtml}
-          <span class="ex-set__value">${escapeHtml(formatSet(set, category) || '—')}</span>
+          <span class="ex-set__value">${escapeHtml([formatSet(set, category) || '—', formatTempo(set)].filter(Boolean).join(' · '))}</span>
           ${mark}
           ${e1rm > 0 ? `<span class="ex-set__e1rm">${escapeHtml(t('exercises.set_e1rm', { v: formatNumber(e1rm) }))}</span>` : ''}
         </li>`;

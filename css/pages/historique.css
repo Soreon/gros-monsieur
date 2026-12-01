@@ -918,7 +918,6 @@
   background: var(--danger-dim);
   color: var(--danger);
 }
-
 /* ── Valeur "82.5 kg × 8" ── */
 .hist-set-row__value {
   font-size: var(--text-sm);
@@ -1174,6 +1173,22 @@
 .hist-edit-set__type--failure {
   background: var(--danger-dim);
   color: var(--danger);
+}
+
+.hist-edit-set__type--positive,
+.hist-edit-set__type--negative,
+.hist-edit-set__type--isometric,
+.hist-edit-set__type--tempo {
+  flex-direction: column;
+  gap: 1px;
+  background: var(--set-t-soft);
+  color: var(--set-t);
+}
+
+.hist-edit-set__tempo {
+  font-size: 10px;
+  font-weight: var(--fw-bold);
+  white-space: nowrap;
 }
 
 .hist-edit .hist-edit-set__input {

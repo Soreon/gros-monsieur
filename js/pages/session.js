@@ -34,6 +34,10 @@ import {
   durationFromDigits,
   setTypeAbbr,
   isNumberedSet,
+  isTempoType,
+  normalizeTempo,
+  applySetType,
+  formatTempoShort,
 } from '../utils/set-fields.js';
 import { setState } from '../store.js';
 import { openLayer } from '../back.js';
@@ -41,7 +45,7 @@ import { openModal, closeModal } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
 import { confirmDialog, choiceDialog } from '../components/dialog.js';
 import { openExercisePicker } from '../components/exercise-picker.js';
-import { openSetTypeMenu } from '../components/set-type-menu.js';
+import { openSetTypeMenu, openTempoEditor } from '../components/set-type-menu.js';
 
 // Clé localStorage du brouillon de séance active (persistance anti-crash/refresh)
 const DRAFT_KEY = 'gm-active-session';
@@ -296,7 +300,7 @@ export default class SessionOverlay {
           // Valeurs cibles de la routine : de vraies valeurs. Un champ laissé
           // vide dans la routine reste vide ici et montre, en gris, la valeur
           // de la dernière fois (voir _ghostFor).
-          const set = this._emptySet(s.type);
+          const set = this._emptySet(s.type, s);
           for (const field of SET_FIELDS) {
             if (fieldValue(s, field) > 0) set[field] = fieldValue(s, field);
           }
@@ -629,12 +633,18 @@ export default class SessionOverlay {
     return this._getExercise(ex.exerciseId)?.category ?? ex.category;
   }
 
-  /** Série vide (aucune valeur saisie) du type donné. */
-  _emptySet(type = 'normal') {
-    return {
+  /**
+   * Série vide (aucune valeur saisie) du type donné. Un type à durée
+   * (positive, négative…) reprend les durées de `from` (série de la routine,
+   * de la dernière fois), à défaut celles par défaut.
+   */
+  _emptySet(type = 'normal', from = null) {
+    const set = {
       type: type && type !== 'timer' ? type : 'normal',
       weight: 0, reps: 0, completed: false, isPR: false,
     };
+    if (isTempoType(set.type)) set.tempo = normalizeTempo(set.type, from?.tempo);
+    return set;
   }
 
   /**
@@ -1294,7 +1304,12 @@ export default class SessionOverlay {
     const category  = this._categoryOf(ex);
     const number    = this._setLabel(ex, si);
     const typeLabel = number;
-    const typeClass = set.type === 'warmup' ? 'type-warmup' : set.type === 'drop' ? 'type-drop' : set.type === 'failure' ? 'type-failure' : 'type-normal';
+    const typeClass = `type-${setTypeAbbr(set.type) ? set.type : 'normal'}`;
+    // Série à durée (positive, négative…) : ses durées sous la lettre
+    const tempoText = formatTempoShort(set);
+    const tempoHtml = tempoText
+      ? `<span class="session-set-row__tempo">${escapeHtml(tempoText)}</span>`
+      : '';
     // Réglage lockCompletedSets : série cochée → inputs en lecture seule.
     // Le bouton de type reste actif : son menu porte « Supprimer la série ».
     const locked    = !!(this._settings.lockCompletedSets && set.completed);
@@ -1343,9 +1358,9 @@ export default class SessionOverlay {
         </button>
         <div class="session-set-row session-cols-${fieldCols.length}${doneClass}" data-ex-idx="${exIdx}" data-si="${si}">
           <span class="session-set-row__type-cell">
-            <button type="button" class="session-set-row__type ${typeClass}" data-action="show-type-picker" data-ex-idx="${exIdx}" data-si="${si}"
+            <button type="button" class="session-set-row__type ${typeClass}${tempoText ? ' session-set-row__type--tempo' : ''}" data-action="show-type-picker" data-ex-idx="${exIdx}" data-si="${si}"
                     aria-haspopup="menu" aria-label="${escapeHtml(t('session.set_menu_aria', { n: number }))}">
-              ${escapeHtml(typeLabel)}
+              <span class="session-set-row__type-letter">${escapeHtml(typeLabel)}</span>${tempoHtml}
             </button>
             ${prBadge}
           </span>
@@ -1644,6 +1659,12 @@ export default class SessionOverlay {
   // Menu de la série (composant partagé) : type, minuteur, suppression
   // ---------------------------------------------------------------------------
 
+  /** Bouton de type (lettre ou numéro) d'une série, tel qu'affiché. */
+  _typeButton(exIdx, si) {
+    return this._overlay?.querySelector(
+      `.session-set-row__type[data-ex-idx="${exIdx}"][data-si="${si}"]`) ?? null;
+  }
+
   _showTypePicker(btn, exIdx, si) {
     const ex  = this._session?.exercises[exIdx];
     const set = ex?.sets[si];
@@ -1660,20 +1681,47 @@ export default class SessionOverlay {
       return sIdx === -1 ? null : { eIdx, sIdx };
     };
 
+    // Durées d'une série à durée : appliquées à chaque appui sur − / +
+    const editTempo = () => {
+      const at = locate();
+      if (!at) return;
+      const anchor = this._typeButton(at.eIdx, at.sIdx) ?? btn;
+      openTempoEditor(anchor, {
+        type: set.type,
+        tempo: set.tempo,
+        onChange: (tempo) => {
+          const now = locate();
+          if (!now || !isTempoType(set.type)) return;
+          set.tempo = tempo;
+          this._saveDraft();
+          this._reRenderSetsSection(now.eIdx);
+          this._syncRecordBadges();
+        },
+      });
+    };
+
     openSetTypeMenu(btn, {
       setNumber: this._setNumber(ex, si),
       current: set.type,
+      tempo: set.tempo,
       onType: locked ? undefined : (type) => {
         const at = locate();
         if (!at) return;
-        set.type = type;
+        const wasType = set.type;
+        // Durées proposées : celles de la dernière fois, sinon de la série
+        // du même type la plus proche au-dessus, sinon celles par défaut.
+        const above = ex.sets.slice(0, at.sIdx).reverse();
+        applySetType(set, type, [this._prevSetFor(ex, at.sIdx), ...above]);
         // Un échauffement ne compte pas dans les records : une série cochée
         // qui change de type peut en gagner ou en perdre un.
         this._refreshRecords();
         this._saveDraft();
         this._reRenderSetsSection(at.eIdx);
         this._syncRecordBadges();
+        // Nouveau type à durée : on règle aussitôt ses durées
+        if (isTempoType(type) && type !== wasType) editTempo();
       },
+      onTempo: locked ? undefined : editTempo,
       onAddTimer: () => {
         const at = locate();
         if (!at || ex.sets[at.sIdx + 1]?.type === 'timer') return;
@@ -2135,7 +2183,7 @@ export default class SessionOverlay {
     const untouched = block.sets.length === 1 && !block.sets[0].completed
       && SET_FIELDS.every(field => !(fieldValue(block.sets[0], field) > 0));
     if (prev.length > 0 && untouched) {
-      block.sets = prev.map(p => this._emptySet(p.type));
+      block.sets = prev.map(p => this._emptySet(p.type, p));
       this._saveDraft();
     }
     this._reRenderSetsSection(this._session.exercises.indexOf(block));
@@ -2502,6 +2550,8 @@ export default class SessionOverlay {
         }
         const target = targets[n++];
         const out = { type: set.type || 'normal', weight: target?.weight || 0, reps: target?.reps || 0 };
+        // Durées d'une série à durée : celles réglées pendant la séance
+        if (isTempoType(out.type)) out.tempo = normalizeTempo(out.type, set.tempo);
         // Cibles de durée et de distance conservées aussi (exercices de durée,
         // cardio) : sans elles, accepter la mise à jour les effaçait.
         if (target?.duration > 0) out.duration = target.duration;

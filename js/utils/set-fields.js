@@ -48,7 +48,10 @@
  *   setTypeAbbr(type) → string         abréviation traduite d'un type de série
  *       ('' pour une série normale)
  *   isNumberedSet(set) → boolean       la série consomme un numéro (ni
- *       minuteur, ni échauffement, ni dégressive, ni échec)
+ *       minuteur, ni échauffement, ni dégressive, ni échec, ni à durée)
+ *   Séries à exécution contrôlée (positive, negative, isometric, tempo) :
+ *   tempoPhases, isTempoType, normalizeTempo, suggestTempo, applySetType,
+ *   formatTempo (« 5 s », « P3 I1 N3 »), formatTempoShort (« 5s », « 3·1·3 »)
  *
  * Textes : clés `set.*` des fichiers de langue.
  */
@@ -300,10 +303,142 @@ export function formatSet(set, category, opts = {}) {
 // ── Types de série ────────────────────────────────────────────
 
 const TYPE_ABBR_KEYS = {
-  warmup:  'set.abbr_warmup',
-  drop:    'set.abbr_drop',
-  failure: 'set.abbr_failure',
+  warmup:    'set.abbr_warmup',
+  drop:      'set.abbr_drop',
+  failure:   'set.abbr_failure',
+  positive:  'set.abbr_positive',
+  negative:  'set.abbr_negative',
+  isometric: 'set.abbr_isometric',
+  tempo:     'set.abbr_tempo',
 };
+
+// ── Séries à exécution contrôlée (tempo) ──────────────────────
+//
+// Quatre types de série portent des durées, en secondes entières, dans
+// `set.tempo` = { pos, hold, neg } (seules les phases du type sont gardées) :
+//   positive   phase concentrique ralentie (le muscle se contracte)  → pos
+//   negative   phase excentrique freinée (le muscle s'allonge)       → neg
+//   isometric  maintien sous tension, sans mouvement                 → hold
+//   tempo      mixte : les trois phases, dans l'ordre du mouvement   → pos, hold, neg
+// Ces séries comptent comme des séries de travail (records, repos).
+
+/** Phases d'un mouvement, dans l'ordre d'exécution. */
+export const TEMPO_PHASES = ['pos', 'hold', 'neg'];
+
+const TEMPO_TYPE_PHASES = {
+  positive:  ['pos'],
+  negative:  ['neg'],
+  isometric: ['hold'],
+  tempo:     ['pos', 'hold', 'neg'],
+};
+
+/** Durées proposées au choix du type, faute de mieux (secondes). */
+const DEFAULT_TEMPO = {
+  positive:  { pos: 5 },
+  negative:  { neg: 5 },
+  isometric: { hold: 10 },
+  tempo:     { pos: 3, hold: 1, neg: 3 },
+};
+
+/** Durée maximale d'une phase (secondes). */
+export const TEMPO_MAX = 120;
+
+/** Abréviation des phases (affichage du mixte : « P3 I1 N3 »). */
+const PHASE_ABBR_KEYS = { pos: 'set.abbr_positive', hold: 'set.abbr_isometric', neg: 'set.abbr_negative' };
+
+/**
+ * Phases réglables d'un type de série.
+ * @param {string} type
+ * @returns {string[]} [] si le type ne porte pas de durée
+ */
+export function tempoPhases(type) {
+  return TEMPO_TYPE_PHASES[type] ?? [];
+}
+
+/** Le type de série porte-t-il des durées (positive, négative, isométrique, mixte) ? */
+export function isTempoType(type) {
+  return Boolean(TEMPO_TYPE_PHASES[type]);
+}
+
+/**
+ * Durées d'une série ramenées aux phases de son type : entiers bornés à
+ * [0, TEMPO_MAX]. Une phase absente prend la durée par défaut du type.
+ * @param {string} type
+ * @param {object} [tempo]
+ * @returns {object|null} null si le type ne porte pas de durée
+ */
+export function normalizeTempo(type, tempo) {
+  const phases = tempoPhases(type);
+  if (phases.length === 0) return null;
+  const out = {};
+  for (const phase of phases) {
+    const raw = Number(tempo?.[phase]);
+    const value = Number.isFinite(raw) && raw >= 0 ? Math.round(raw) : DEFAULT_TEMPO[type][phase];
+    out[phase] = Math.min(TEMPO_MAX, value);
+  }
+  return out;
+}
+
+/**
+ * Durées à proposer quand une série prend un type à durée : celles de la
+ * première série candidate du même type (dernière fois, série voisine…),
+ * sinon celles par défaut.
+ * @param {string} type
+ * @param {Array<object|null|undefined>} [candidates] - par ordre de préférence
+ * @returns {object|null}
+ */
+export function suggestTempo(type, candidates = []) {
+  if (!isTempoType(type)) return null;
+  const from = candidates.find((s) => s && s.type === type && s.tempo);
+  return normalizeTempo(type, from?.tempo);
+}
+
+/**
+ * Donne à une série son type, et les durées qui vont avec : gardées si elle
+ * en avait déjà pour ce type, sinon proposées par suggestTempo ; retirées
+ * pour un type sans durée. Modifie la série.
+ * @param {object} set
+ * @param {string} type
+ * @param {Array<object>} [candidates] - voir suggestTempo
+ */
+export function applySetType(set, type, candidates = []) {
+  const hadSameType = set.type === type;
+  set.type = type;
+  if (!isTempoType(type)) {
+    delete set.tempo;
+  } else {
+    set.tempo = hadSameType && set.tempo
+      ? normalizeTempo(type, set.tempo)
+      : suggestTempo(type, candidates);
+  }
+}
+
+/**
+ * Durées d'une série, en texte court : « 5 s » pour une seule phase,
+ * « P3 I1 N3 » pour le mixte. '' si la série n'en porte pas.
+ * @param {object} set
+ * @returns {string}
+ */
+export function formatTempo(set) {
+  const tempo = set ? normalizeTempo(set.type, set.tempo) : null;
+  if (!tempo) return '';
+  const phases = tempoPhases(set.type);
+  if (phases.length === 1) return `${formatNumber(tempo[phases[0]])} ${t('set.unit_s')}`;
+  return phases.map((p) => `${t(PHASE_ABBR_KEYS[p])}${formatNumber(tempo[p])}`).join(' ');
+}
+
+/**
+ * Forme la plus courte, pour le petit bouton de type : « 5s », « 3·1·3 ».
+ * @param {object} set
+ * @returns {string}
+ */
+export function formatTempoShort(set) {
+  const tempo = set ? normalizeTempo(set.type, set.tempo) : null;
+  if (!tempo) return '';
+  const phases = tempoPhases(set.type);
+  if (phases.length === 1) return `${tempo[phases[0]]}${t('set.unit_s')}`;
+  return phases.map((p) => tempo[p]).join('·');
+}
 
 /**
  * Abréviation traduite d'un type de série (badge à la place du numéro).

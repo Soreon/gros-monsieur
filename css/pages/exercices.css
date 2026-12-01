@@ -794,6 +794,10 @@
 .ex-set__type--warmup  { color: var(--set-w); }
 .ex-set__type--drop    { color: var(--set-d); }
 .ex-set__type--failure { color: var(--set-f); }
+.ex-set__type--positive,
+.ex-set__type--negative,
+.ex-set__type--isometric,
+.ex-set__type--tempo   { color: var(--set-t); }
 
 .ex-set__value {
   flex: 1;

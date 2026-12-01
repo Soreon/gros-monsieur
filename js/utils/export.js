@@ -304,7 +304,10 @@ function _csvDate(timestamp) {
  *   exercice sans série cochée, ou une séance sans exercice pratiqué,
  *   n'apparaît pas ;
  * - les millisecondes de l'heure de début ;
- * - le RPE et la distance (colonnes présentes, vides ou à 0).
+ * - le RPE et la distance (colonnes présentes, vides ou à 0) ;
+ * - les séries à exécution contrôlée (positive, négative, isométrique,
+ *   mixte) : Strong ne les connaît pas, elles sortent comme des séries
+ *   normales numérotées, sans leurs durées (l'export JSON les garde).
  *
  * Aller-retour : parseStrongCsv + runImport sur ce texte redonnent les mêmes
  * séances (nom, début à la seconde, durée, exercices, séries cochées,

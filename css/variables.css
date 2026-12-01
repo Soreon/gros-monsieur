@@ -47,10 +47,13 @@
   --on-gold:   oklch(0.2 0.03 70);
   --gold-soft: color-mix(in oklch, var(--gold) 16%, transparent);
 
-  /* Types de série — toujours accompagnés de leur lettre (W/D/F) */
+  /* Types de série — toujours accompagnés de leur lettre (W/D/F ; P/N/I/M
+     pour les séries à exécution contrôlée, qui partagent --set-t) */
   --set-w: oklch(0.80 0.14 60);
   --set-d: oklch(0.76 0.13 295);
   --set-f: oklch(0.72 0.18 25);
+  --set-t: oklch(0.78 0.12 245);
+  --set-t-soft: color-mix(in oklch, var(--set-t) 16%, transparent);
 
   --danger:    oklch(0.72 0.18 25);
   --warn-soft: color-mix(in oklch, var(--set-w) 14%, transparent);
@@ -195,6 +198,8 @@
   --set-w: oklch(0.55 0.15 50);
   --set-d: oklch(0.50 0.16 295);
   --set-f: oklch(0.53 0.19 25);
+  --set-t: oklch(0.50 0.14 250);
+  --set-t-soft: color-mix(in oklch, var(--set-t) 14%, transparent);
   --danger: oklch(0.53 0.19 25);
   --warn-soft: color-mix(in oklch, oklch(0.80 0.14 60) 22%, transparent);
 

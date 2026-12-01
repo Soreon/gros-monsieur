@@ -39,10 +39,13 @@ import { navigate, getCurrentRoute } from '../router.js';
 import { openPageLayer, afterBackSettled } from '../back.js';
 import { showToast } from '../components/toast.js';
 import { confirmDialog } from '../components/dialog.js';
-import { openSetTypeMenu } from '../components/set-type-menu.js';
+import { openSetTypeMenu, openTempoEditor } from '../components/set-type-menu.js';
 import { openExercisePicker } from '../components/exercise-picker.js';
 import { recomputeDerived } from '../utils/stats.js';
-import { formatSet } from '../utils/set-fields.js';
+import {
+  formatSet, formatTempo, formatTempoShort, setTypeAbbr as typeAbbr,
+  isTempoType, normalizeTempo, applySetType,
+} from '../utils/set-fields.js';
 import {
   formatDuration,
   formatDate,
@@ -82,17 +85,18 @@ const _listPrefs = { mode: 'list', month: null };
 
 /** Abréviation du type de série (une série normale porte son numéro ou « N »). */
 function setTypeAbbr(type, fallback = 'N') {
-  if (type === 'warmup')  return 'W';
-  if (type === 'drop')    return 'D';
-  if (type === 'failure') return 'F';
-  return fallback;
+  return typeAbbr(type) || fallback;
 }
 
 /** Libellés des types de série autres que « normale » (texte partagé). */
 const SET_TYPE_LABEL = {
-  warmup:  'session.set_type_warmup',
-  drop:    'session.set_type_drop',
-  failure: 'session.set_type_failure',
+  warmup:    'session.set_type_warmup',
+  drop:      'session.set_type_drop',
+  failure:   'session.set_type_failure',
+  positive:  'session.set_type_positive',
+  negative:  'session.set_type_negative',
+  isometric: 'session.set_type_isometric',
+  tempo:     'session.set_type_tempo',
 };
 
 /**
@@ -220,6 +224,7 @@ function makeDraft(session) {
         : {
             src:       set,
             type:      set.type || 'normal',
+            tempo:     isTempoType(set.type) ? normalizeTempo(set.type, set.tempo) : undefined,
             weight:    set.weight > 0 ? String(set.weight) : '',
             reps:      set.reps > 0 ? String(set.reps) : '',
             completed: Boolean(set.completed),
@@ -1200,11 +1205,16 @@ export default class HistoriquePage {
       </div>`;
   }
 
-  /** « 22,5 kg × 8 », ou « 45 s » pour une série à durée. */
+  /**
+   * « 22,5 kg × 8 », ou « 45 s » pour une série à durée ; une série à
+   * exécution contrôlée y joint ses durées (« 22,5 kg × 8 · 5 s »).
+   */
   _setValueText(set) {
-    return isDurationSet(set)
+    const value = isDurationSet(set)
       ? `${formatNumber(set.duration)} s`
       : `${formatWeight(set.weight)} × ${formatNumber(Number(set.reps) || 0)}`;
+    const tempo = formatTempo(set);
+    return tempo ? `${value} · ${tempo}` : value;
   }
 
   _setRowHtml(set) {
@@ -1376,11 +1386,16 @@ export default class HistoriquePage {
           note: '',
           sets: (ex.sets || [])
             .filter(s => s.type !== 'timer')
-            .map(s => ({
-              type:   s.type   || 'normal',
-              weight: s.weight || 0,
-              reps:   s.reps   || 0,
-            })),
+            .map(s => {
+              const set = {
+                type:   s.type   || 'normal',
+                weight: s.weight || 0,
+                reps:   s.reps   || 0,
+              };
+              // Série à durée (positive, négative…) : mêmes durées
+              if (isTempoType(set.type)) set.tempo = normalizeTempo(set.type, s.tempo);
+              return set;
+            }),
         }))
         .filter(ex => ex.sets.length > 0),
     };
@@ -1676,6 +1691,7 @@ export default class HistoriquePage {
       if (set.hidden) return '';
       number++;
       const done   = set.completed;
+      const tempoText = formatTempoShort(set);
       const fields = set.src && isDurationSet(set.src) && set.weight === '' && set.reps === ''
         // Série à durée : rien à corriger ici, la durée est conservée.
         ? `<span class="hist-edit-set__duration">${escapeHtml(formatNumber(set.src.duration))} s</span>`
@@ -1693,7 +1709,7 @@ export default class HistoriquePage {
           <button type="button" class="hist-edit-set__type hist-edit-set__type--${escapeHtml(set.type)}"
                   data-edit="set-type" data-ex="${exIdx}" data-si="${si}" data-number="${number}"
                   aria-haspopup="menu" aria-label="${escapeHtml(t('history.edit_set_type', { n: number }))}">
-            ${escapeHtml(setTypeAbbr(set.type, String(number)))}
+            <span class="hist-edit-set__type-letter">${escapeHtml(setTypeAbbr(set.type, String(number)))}</span>${tempoText ? `<span class="hist-edit-set__tempo">${escapeHtml(tempoText)}</span>` : ''}
           </button>
           ${fields}
           <button type="button" class="hist-edit-set__check${done ? ' hist-edit-set__check--on' : ''}"
@@ -1800,16 +1816,37 @@ export default class HistoriquePage {
 
         case 'set-type':
           if (sets?.[si]) {
+            // Durées d'une série à durée, appliquées à chaque appui sur − / +
+            const editTempo = () => {
+              const set = this._draft?.exercises[exIdx]?.sets[si];
+              const anchor = this.container.querySelector(
+                `.hist-edit-set__type[data-ex="${exIdx}"][data-si="${si}"]`);
+              if (!set || set.hidden || !anchor) return;
+              openTempoEditor(anchor, {
+                type: set.type,
+                tempo: set.tempo,
+                onChange: (tempo) => {
+                  if (this._draft?.exercises[exIdx]?.sets[si] !== set || !isTempoType(set.type)) return;
+                  set.tempo = tempo;
+                  this._reRenderEditSets(exIdx);
+                },
+              });
+            };
             openSetTypeMenu(btn, {
               setNumber: btn.dataset.number,
               current:   sets[si].type,
+              tempo:     sets[si].tempo,
               onType: (type) => {
                 // La ligne a pu être supprimée pendant que le menu était ouvert
-                const set = this._draft?.exercises[exIdx]?.sets[si];
+                const dex = this._draft?.exercises[exIdx];
+                const set = dex?.sets[si];
                 if (!set || set.hidden) return;
-                set.type = type;
+                const wasType = set.type;
+                applySetType(set, type, dex.sets.slice(0, si).reverse());
                 this._reRenderEditSets(exIdx);
+                if (isTempoType(type) && type !== wasType) editTempo();
               },
+              onTempo: editTempo,
             });
           }
           break;
@@ -1970,14 +2007,18 @@ export default class HistoriquePage {
             field: $(`[data-field="${field}"][data-ex="${exIdx}"][data-si="${si}"]`),
           };
         }
-        sets.push({
+        const saved = {
           isPR: false,           // série ajoutée ; recalculé de toute façon
           ...dset.src,           // champs non modifiables conservés (duration…)
           type:      dset.type,
           weight,
           reps,
           completed: dset.completed,
-        });
+        };
+        // Durées : celles du brouillon pour un type à durée, aucune sinon
+        if (isTempoType(dset.type)) saved.tempo = normalizeTempo(dset.type, dset.tempo);
+        else delete saved.tempo;
+        sets.push(saved);
       }
 
       // Exercice inchangé : sa fiche d'origine, nom copié compris. Exercice

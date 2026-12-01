@@ -536,6 +536,27 @@
 .session-set-row__type.type-warmup  { color: var(--set-w); }
 .session-set-row__type.type-drop    { color: var(--set-d); }
 .session-set-row__type.type-failure { color: var(--set-f); }
+.session-set-row__type.type-positive,
+.session-set-row__type.type-negative,
+.session-set-row__type.type-isometric,
+.session-set-row__type.type-tempo   { color: var(--set-t); }
+
+/* Série à durée : la lettre, et ses durées dessous (« 5s », « 3·1·3 ») */
+.session-set-row__type--tempo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+.session-set-row__type--tempo .session-set-row__type-letter { font-size: 16px; }
+.session-set-row__tempo {
+  font-size: 10px;
+  font-weight: var(--fw-bold);
+  font-stretch: var(--wdth-condensed);
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+}
 
 /* Badge PR au coin du type : l'or n'appartient qu'aux records */
 .session-set-row__pr {
@@ -1469,6 +1490,10 @@
 .session-type-popup__item[data-type="warmup"]  .session-type-popup__abbr { color: var(--set-w); }
 .session-type-popup__item[data-type="drop"]    .session-type-popup__abbr { color: var(--set-d); }
 .session-type-popup__item[data-type="failure"] .session-type-popup__abbr { color: var(--set-f); }
+.session-type-popup__item[data-type="positive"]  .session-type-popup__abbr,
+.session-type-popup__item[data-type="negative"]  .session-type-popup__abbr,
+.session-type-popup__item[data-type="isometric"] .session-type-popup__abbr,
+.session-type-popup__item[data-type="tempo"]     .session-type-popup__abbr { color: var(--set-t); }
 
 .session-type-popup__divider {
   border: none;
