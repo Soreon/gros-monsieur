@@ -484,9 +484,11 @@ module.exports = [
       assert.strictEqual(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'light');
       assert.strictEqual(await page.evaluate(() => localStorage.getItem('gm-theme')), 'light');
       assert.strictEqual(await page.evaluate(() => localStorage.getItem('gm-accent')), '#7c5cbf');
+      // Préréglage violet → teintes du CSS (data-accent), aucune surcharge en ligne
+      assert.strictEqual(await page.evaluate(() => document.documentElement.getAttribute('data-accent')), 'purple');
       assert.strictEqual(
         await page.evaluate(() => document.documentElement.style.getPropertyValue('--accent')),
-        'rgb(124, 92, 191)'
+        ''
       );
       assert.strictEqual(await page.locator('.accent-swatch--active').getAttribute('data-accent'), '#7c5cbf');
 

@@ -1,48 +1,100 @@
 /* ============================================================
    VARIABLES — Gros Monsieur
-   Thème sombre par défaut, thème clair via [data-theme="light"]
+   Identité « encre chaude / papier crème » (maquette Claude Design,
+   .planning/DESIGN-BRIEF.md). Thème sombre par défaut, clair via
+   [data-theme="light"], accent via [data-accent] (posé par js/theme.js).
+
+   Règles de la maquette :
+   - le point final est la signature : chaque titre de page finit par un
+     point couleur d'accent (.page-title::after, layout.css) ;
+   - les chiffres sont les héros : Archivo condensé noir, chiffres tabulaires ;
+   - l'or est réservé aux records, rien d'autre ne l'utilise.
+
+   Les anciens noms (--bg-surface, --text-secondary, --accent-dim…) restent
+   des alias des nouveaux : les feuilles des pages les utilisent encore.
    ============================================================ */
 
 :root {
   /* ── Couleurs – thème sombre (défaut) ── */
-  --bg:             #1c1f26;
-  --bg-surface:     #252932;
-  --bg-elevated:    #2e333d;
-  --bg-input:       #1e222a;
+  --bg:         oklch(0.165 0.008 60);
+  --surface-1:  oklch(0.205 0.01 60);
+  --surface-2:  oklch(0.25 0.012 60);
+  --surface-3:  oklch(0.31 0.012 60);
+  --line:        oklch(0.96 0.01 80 / .09);
+  --line-strong: oklch(0.96 0.01 80 / .16);
+  --card-border: transparent; /* en sombre, la surface se détache seule */
 
-  --accent:         #3decec;
-  --accent-hover:   #6ff3f3;
-  --accent-dim:     rgba(61, 236, 236, 0.15);
-  /* Couleur du texte posé sur un fond accent plein.
-     Sombre : l'accent cyan est très clair → texte très foncé (ratio ~10:1).
-     Clair : l'accent est foncé à #087a7a → texte blanc (ratio ~5.1:1). */
-  --on-accent:      #0c2e2e;
+  --text:   oklch(0.96 0.012 85);
+  --text-2: oklch(0.80 0.01 80);
+  --text-3: oklch(0.66 0.01 75);
 
-  --text:           #ffffff;
-  --text-secondary: #a0a8b8;
-  --text-muted:     #8b93a7;
-  --text-disabled:  #7b849b;
+  /* Accent : --accent sert aux aplats (texte --on-accent, encre foncée,
+     contraste ≥ 7:1 sur les six accents) ; --accent-text au texte et aux
+     icônes posés sur le fond. En clair, le texte passe à --accent-deep. */
+  --accent:      oklch(0.82 0.13 205);
+  --accent-deep: oklch(0.50 0.11 215);
+  --accent-text: var(--accent);
+  --on-accent:   oklch(0.17 0.02 60);
+  --accent-soft: color-mix(in oklch, var(--accent) 18%, transparent);
 
-  --danger:         #e55353;
-  --danger-dim:     rgba(229, 83, 83, 0.15);
+  --success:      oklch(0.80 0.16 150);
+  --success-text: var(--success);
+  --on-success:   oklch(0.17 0.02 60);
+  --done-soft:    color-mix(in oklch, var(--success) 13%, transparent);
 
-  --success:        #4caf7d;
-  --success-dim:    rgba(76, 175, 125, 0.15);
+  --gold:      oklch(0.85 0.15 88);
+  --gold-text: var(--gold);
+  --on-gold:   oklch(0.2 0.03 70);
+  --gold-soft: color-mix(in oklch, var(--gold) 16%, transparent);
 
-  --warning:        #f0a030;
-  --warning-dim:    rgba(240, 160, 48, 0.15);
+  /* Types de série — toujours accompagnés de leur lettre (W/D/F) */
+  --set-w: oklch(0.80 0.14 60);
+  --set-d: oklch(0.76 0.13 295);
+  --set-f: oklch(0.72 0.18 25);
 
-  --border:         rgba(255, 255, 255, 0.07);
-  --border-strong:  rgba(255, 255, 255, 0.14);
+  --danger:    oklch(0.72 0.18 25);
+  --warn-soft: color-mix(in oklch, var(--set-w) 14%, transparent);
+
+  --shadow-sheet: 0 -16px 48px oklch(0 0 0 / .55);
+  --shadow-float: 0 12px 32px oklch(0 0 0 / .45);
+  --scrim:        oklch(0.1 0.01 60 / .62);
+
+  /* Disques (calculateur) — couleurs IWF, identiques dans les deux thèmes */
+  --plate-25:   oklch(0.58 0.2 25);
+  --plate-20:   oklch(0.55 0.16 255);
+  --plate-15:   oklch(0.83 0.16 95);
+  --plate-10:   oklch(0.6 0.15 150);
+  --plate-5:    oklch(0.95 0 0);
+  --plate-2-5:  oklch(0.32 0 0);
+  --plate-1-25: oklch(0.78 0.01 250);
+  --plate-bar:  oklch(0.62 0.01 250);
+
+  /* ── Alias des anciens noms ── */
+  --bg-surface:     var(--surface-1);
+  --bg-elevated:    var(--surface-2);
+  --bg-input:       var(--surface-2);
+  --accent-hover:   color-mix(in oklch, var(--accent) 85%, var(--text));
+  --accent-dim:     var(--accent-soft);
+  --text-secondary: var(--text-2);
+  --text-muted:     var(--text-3);
+  --text-disabled:  var(--text-3);
+  --danger-dim:     color-mix(in oklch, var(--danger) 16%, transparent);
+  --success-dim:    var(--done-soft);
+  --warning:        var(--set-w);
+  --warning-dim:    var(--warn-soft);
+  --border:         var(--line);
+  --border-strong:  var(--line-strong);
 
   /* Chevron des <select> (couleur adaptée par thème) */
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23a0a8b8' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23c4bfb8' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
 
-  --shadow-sm:  0 1px 4px rgba(0, 0, 0, 0.4);
-  --shadow-md:  0 4px 16px rgba(0, 0, 0, 0.5);
-  --shadow-lg:  0 8px 32px rgba(0, 0, 0, 0.6);
+  /* Élévation : en sombre, les surfaces montent en clarté, sans ombre ;
+     seuls les feuilles et éléments flottants en portent une. */
+  --shadow-sm:  0 1px 3px oklch(0 0 0 / .3);
+  --shadow-md:  var(--shadow-float);
+  --shadow-lg:  var(--shadow-sheet);
 
-  /* ── Espacement ── */
+  /* ── Espacement (base 4) ── */
   --space-1:   4px;
   --space-2:   8px;
   --space-3:  12px;
@@ -53,15 +105,22 @@
   --space-10: 40px;
   --space-12: 48px;
 
-  /* ── Rayons de bordure ── */
-  --radius-sm:   6px;
-  --radius-md:  10px;
-  --radius-lg:  16px;
-  --radius-xl:  24px;
+  /* ── Rayons : 6 10 14 20 28 pilule ── */
+  --radius-sm:    6px;
+  --radius-md:   10px;
+  --radius-lg:   14px;
+  --radius-xl:   20px;
+  --radius-2xl:  28px;
   --radius-full: 9999px;
 
   /* ── Typographie ── */
-  --font: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font:      'Archivo', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, Menlo, Consolas, monospace;
+
+  /* Largeurs d'Archivo (font-stretch) */
+  --wdth-condensed: 75%;
+  --wdth-semi:      112.5%;
+  --wdth-expanded:  125%;
 
   --text-xs:   11px;
   --text-sm:   13px;
@@ -70,24 +129,32 @@
   --text-lg:   18px;
   --text-xl:   22px;
   --text-2xl:  28px;
-  --text-3xl:  36px;
+  --text-3xl:  30px;
+
+  /* Chiffres : num-xl 72 (minuteur), num-l 44, num-m 22 (champs) */
+  --num-xl: 72px;
+  --num-l:  44px;
+  --num-m:  22px;
 
   --fw-normal:  400;
   --fw-medium:  500;
   --fw-semi:    600;
   --fw-bold:    700;
+  --fw-heavy:   800;
+  --fw-black:   900;
 
-  /* ── Transitions ── */
-  --ease:       cubic-bezier(0.4, 0, 0.2, 1);
-  --ease-out:   cubic-bezier(0, 0, 0.2, 1);
+  /* ── Mouvement : rapide 120, base 200, feuille 320 ── */
+  --ease:        cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out:    cubic-bezier(0.2, 0.8, 0.2, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
-  --duration-fast: 150ms;
-  --duration:      250ms;
-  --duration-slow: 400ms;
+  --duration-fast:  120ms;
+  --duration:       200ms;
+  --duration-slow:  320ms;
 
   /* ── Layout ── */
-  --nav-height:         60px;
+  --nav-height:         64px;
+  --session-bar-height: 58px;
   --safe-bottom:        env(safe-area-inset-bottom, 0px);
   --safe-top:           env(safe-area-inset-top, 0px);
   --max-width:          680px;
@@ -99,44 +166,57 @@
   --z-session:   20;
   --z-modal:     30;
   --z-toast:     40;
+
+  color-scheme: dark;
 }
 
 /* ============================================================
    THÈME CLAIR
    ============================================================ */
 [data-theme="light"] {
-  --bg:             #f2f3f7;
-  --bg-surface:     #ffffff;
-  --bg-elevated:    #e6e8f0;
-  --bg-input:       #f0f1f5;
+  --bg:         oklch(0.965 0.008 85);
+  --surface-1:  oklch(0.995 0.003 85);
+  --surface-2:  oklch(0.925 0.01 85);
+  --surface-3:  oklch(0.88 0.012 85);
+  --line:        oklch(0.25 0.02 60 / .11);
+  --line-strong: oklch(0.25 0.02 60 / .2);
+  --card-border: var(--line);
 
-  /* Accent foncé à #087a7a (au lieu de #0a9898) pour que le texte blanc
-     (--on-accent) passe le seuil AA 4.5:1 sur fond accent (~5.1:1). */
-  --accent:         #087a7a;
-  --accent-hover:   #066363;
-  --accent-dim:     rgba(8, 122, 122, 0.12);
-  --on-accent:      #ffffff;
+  --text:   oklch(0.2 0.015 60);
+  --text-2: oklch(0.38 0.015 60);
+  --text-3: oklch(0.48 0.012 60);
 
-  --text:           #1a1f2e;
-  --text-secondary: #5c6478;
-  --text-muted:     #6a7186;
-  --text-disabled:  #767d92;
+  --accent-text:  var(--accent-deep);
+  --success-text: oklch(0.48 0.13 150);
+  --done-soft:    color-mix(in oklch, var(--success) 22%, transparent);
+  --gold-text:    oklch(0.52 0.12 75);
+  --gold-soft:    color-mix(in oklch, var(--gold) 30%, transparent);
 
-  --danger:         #d44;
-  --danger-dim:     rgba(204, 68, 68, 0.12);
+  --set-w: oklch(0.55 0.15 50);
+  --set-d: oklch(0.50 0.16 295);
+  --set-f: oklch(0.53 0.19 25);
+  --danger: oklch(0.53 0.19 25);
+  --warn-soft: color-mix(in oklch, oklch(0.80 0.14 60) 22%, transparent);
 
-  --success:        #3a8e63;
-  --success-dim:    rgba(58, 142, 99, 0.12);
+  --shadow-sheet: 0 -12px 40px oklch(0.3 0.02 60 / .2);
+  --shadow-float: 0 10px 28px oklch(0.3 0.02 60 / .22);
+  --scrim:        oklch(0.2 0.02 60 / .45);
+  --shadow-sm:    0 1px 3px oklch(0.3 0.02 60 / .12);
 
-  --warning:        #c07a10;
-  --warning-dim:    rgba(192, 122, 16, 0.12);
+  --accent-hover: color-mix(in oklch, var(--accent) 88%, var(--text));
 
-  --border:         rgba(0, 0, 0, 0.07);
-  --border-strong:  rgba(0, 0, 0, 0.14);
+  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23554c44' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
 
-  --select-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%235c6478' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
-
-  --shadow-sm:  0 1px 4px rgba(0, 0, 0, 0.08);
-  --shadow-md:  0 4px 16px rgba(0, 0, 0, 0.10);
-  --shadow-lg:  0 8px 32px rgba(0, 0, 0, 0.14);
+  color-scheme: light;
 }
+
+/* ============================================================
+   ACCENTS (data-accent sur <html>, posé par js/theme.js)
+   « system » : valeurs de repli ; js/theme.js les remplace par la couleur
+   d'accent de l'OS quand le navigateur l'expose.
+   ============================================================ */
+[data-accent="purple"] { --accent: oklch(0.74 0.16 300); --accent-deep: oklch(0.48 0.18 300); }
+[data-accent="green"]  { --accent: oklch(0.82 0.17 150); --accent-deep: oklch(0.48 0.13 150); }
+[data-accent="orange"] { --accent: oklch(0.77 0.16 55);  --accent-deep: oklch(0.52 0.15 45); }
+[data-accent="pink"]   { --accent: oklch(0.76 0.16 355); --accent-deep: oklch(0.52 0.18 355); }
+[data-accent="system"] { --accent: oklch(0.80 0.08 265); --accent-deep: oklch(0.47 0.10 265); }

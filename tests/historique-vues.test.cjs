@@ -169,7 +169,7 @@ module.exports = [
       // Tap sur un jour → ses séances ; second tap → retour au mois
       await page.click('.hist-cal__day[data-day="2026-01-12"]');
       assert.deepStrictEqual(await cardIds(page), ['j12b', 'j12a']);
-      assert.strictEqual(await page.locator('.hist-cal__day-title').innerText(), 'LUNDI 12 JANVIER 2026');
+      assert.strictEqual(await page.locator('.hist-cal__day-title').innerText(), 'Lundi 12 janvier 2026');
       assert.strictEqual(
         await page.locator('.hist-cal__day[data-day="2026-01-12"]').getAttribute('aria-pressed'), 'true'
       );
@@ -284,7 +284,7 @@ module.exports = [
       assert.strictEqual(await page.locator('[data-cal="today"]').innerText(), 'Today');
       await page.click('[data-cal="today"]');
       await page.click('.hist-cal__day[data-day="2026-01-14"]');
-      assert.strictEqual(await page.locator('.hist-cal__day-title').innerText(), 'WEDNESDAY, JANUARY 14, 2026');
+      assert.strictEqual(await page.locator('.hist-cal__day-title').innerText(), 'Wednesday, January 14, 2026');
       await setTheme(page, 'light');
       await shot(h, 'historique-calendrier-clair-en');
     },

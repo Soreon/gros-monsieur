@@ -117,6 +117,8 @@ function launchBrowser() {
  *   (voir aussi h.serve, h.hits et h.setServerDown pour simuler une publication
  *   ou une panne réseau)
  * @param {string}  [opts.locale='fr-FR']
+ * @param {boolean} [opts.keepTextTransform=false] - garder la mise en
+ *   capitales du CSS (neutralisée par défaut, voir plus bas)
  */
 async function openApp(browser, baseUrl, opts = {}) {
   resetServerState();
@@ -129,6 +131,22 @@ async function openApp(browser, baseUrl, opts = {}) {
     timezoneId: opts.timezoneId || 'Europe/Paris',
     serviceWorkers: opts.serviceWorker ? 'allow' : 'block',
   });
+  // La mise en capitales (text-transform) est un choix de style : innerText
+  // la reflète, ce qui ferait dépendre les assertions de texte de la
+  // typographie. Les tests lisent donc le texte tel qu'il est écrit.
+  // opts.keepTextTransform: true pour un test qui vérifie justement la casse.
+  if (!opts.keepTextTransform) {
+    await context.addInitScript(() => {
+      const add = () => {
+        const style = document.createElement('style');
+        style.dataset.test = 'text-transform';
+        style.textContent = '*, *::before, *::after { text-transform: none !important; }';
+        (document.head || document.documentElement).appendChild(style);
+      };
+      if (document.documentElement) add();
+      else document.addEventListener('DOMContentLoaded', add, { once: true });
+    });
+  }
   const page = await context.newPage();
 
   /** Erreurs JS non rattrapées et console.error (hors bruit du SW bloqué). */

@@ -96,7 +96,7 @@
   padding: var(--space-1) var(--space-3);
   border-radius: var(--radius-full);
   background: var(--accent-dim);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-sm);
   font-weight: var(--fw-semi);
   font-variant-numeric: tabular-nums;
@@ -191,7 +191,7 @@
 
 /* Bouton "+" : icône seule, couleur d'accent */
 .profil-page .dashboard__add-btn {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Liste verticale de widget cards */
@@ -264,7 +264,7 @@
 /* Icône de type widget (accent) */
 .widget-card__icon {
   font-size: var(--text-base);
-  color: var(--accent);
+  color: var(--accent-text);
   line-height: 1;
   flex-shrink: 0;
 }
@@ -297,7 +297,7 @@
   margin-bottom: calc(-1 * var(--space-2));
   padding: var(--space-1) 0 0;
   border-top: 1px solid var(--border);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-sm);
   font-weight: var(--fw-semi);
   text-align: left;
@@ -441,7 +441,7 @@
 }
 
 .widget-bar--current .widget-bar__label {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: var(--fw-bold);
 }
 
@@ -514,7 +514,7 @@
   gap: var(--space-3);
   font-size: var(--text-sm);
   font-weight: var(--fw-medium);
-  color: var(--accent);
+  color: var(--accent-text);
   font-variant-numeric: tabular-nums;
   margin-bottom: var(--space-2);
 }
@@ -582,7 +582,7 @@
   height: 36px;
   border-radius: var(--radius-md);
   background: var(--accent-dim);
-  color: var(--accent);
+  color: var(--accent-text);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -617,36 +617,12 @@
 /* ============================================================
    7bis. MESSAGE « WIDGET RETIRÉ — ANNULER »
    Affiché dans #toast-container avec les classes .toast de
-   layout.css ; seul le bouton d'action est propre à la page.
+   layout.css, qui stylent aussi son bouton (.toast button) :
+   rien de propre à la page.
    ============================================================ */
 
-.toast.profil-undo {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
-}
-
-.profil-undo__text {
-  flex: 1;
-  min-width: 0;
-}
-
-.profil-undo__btn {
-  flex-shrink: 0;
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-sm);
-  color: var(--accent);
-  font-weight: var(--fw-bold);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-}
-
-.profil-undo__btn:hover,
 .profil-undo__btn:active {
-  background: var(--accent-dim);
+  background: color-mix(in oklch, var(--bg) 14%, transparent);
 }
 
 

@@ -39,7 +39,7 @@
 
 .ptr-indicator__icon {
   font-size: 18px;
-  color: var(--accent);
+  color: var(--accent-text);
   transition: transform var(--duration) var(--ease);
 }
 
@@ -178,7 +178,7 @@
 .hist-filter-btn--active {
   background: var(--accent-dim);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Filtre actif : « Squat (Barre) × » — un tap le retire */
@@ -196,7 +196,7 @@
   padding: 0 var(--space-4);
   border-radius: var(--radius-full);
   background: var(--accent-dim);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-sm);
   font-weight: var(--fw-semi);
   -webkit-tap-highlight-color: transparent;
@@ -270,7 +270,7 @@
   min-height: 44px;
   padding: 0 var(--space-3);
   border-radius: var(--radius-full);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-sm);
   font-weight: var(--fw-semi);
   -webkit-tap-highlight-color: transparent;
@@ -359,7 +359,7 @@
   box-sizing: border-box;
   border-radius: var(--radius-full);
   background: var(--warning);
-  color: #1c1f26;
+  color: var(--on-accent);
   font-size: 10px;
   font-weight: var(--fw-bold);
   line-height: 16px;
@@ -437,7 +437,7 @@
 .hist-month__count {
   font-size: var(--text-xs);
   font-weight: var(--fw-semi);
-  color: var(--accent);
+  color: var(--accent-text);
   background: var(--accent-dim);
   padding: 2px var(--space-2);
   border-radius: var(--radius-full);
@@ -770,7 +770,7 @@
 }
 
 .hist-exercise__link:active .hist-exercise__name {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .hist-exercise__chevron {
@@ -1191,7 +1191,7 @@
   min-height: 44px;
   border-radius: var(--radius-md);
   background: var(--accent-dim);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-sm);
   font-weight: var(--fw-semi);
   -webkit-tap-highlight-color: transparent;

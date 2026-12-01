@@ -6,6 +6,7 @@
  * le point d'entrée de l'appli (dépendance circulaire).
  *
  * API :
+ *   ACCENT_PRESETS             valeur enregistrée → nom d'accent CSS (data-accent)
  *   setTheme(theme)            'dark' | 'light' | 'auto' — applique et mémorise
  *   getThemePref()             préférence mémorisée ('dark' par défaut)
  *   applyAccent(pref)          'default' | 'system' | '#rrggbb' — applique et mémorise
@@ -47,9 +48,23 @@ export function getThemePref() {
 }
 
 // ── Couleur d'accent ──────────────────────────────────────────
-// Préférence : 'default' (cyan du CSS) | 'system' (mot-clé CSS AccentColor)
-// | '#rrggbb' (préréglage). Les variantes --accent-hover / --accent-dim /
-// --on-accent sont dérivées de la couleur de base pour le thème effectif.
+// Préférence : 'default' (cyan) | 'system' (mot-clé CSS AccentColor)
+// | '#rrggbb'. Les préréglages enregistrés dans les profils gardent leur
+// ancienne valeur hexadécimale ; ils sont traduits en attribut data-accent,
+// dont css/variables.css donne les teintes (--accent pour les aplats,
+// --accent-deep pour le texte en thème clair). Seuls 'system' et une
+// couleur hors préréglages sont déclinés ici, à la volée.
+
+/** Préférence enregistrée → nom de l'accent dans css/variables.css. */
+export const ACCENT_PRESETS = {
+  'default': 'cyan',
+  '#7c5cbf': 'purple',
+  '#3fae62': 'green',
+  '#e8892e': 'orange',
+  '#e05585': 'pink',
+};
+
+const ACCENT_VARS = ['--accent', '--accent-deep', '--on-accent'];
 
 /** true si le navigateur expose la couleur d'accent de l'OS. */
 export function supportsSystemAccent() {
@@ -105,35 +120,35 @@ function relLuminance({ r, g, b }) {
 
 /**
  * Applique la préférence de couleur d'accent.
- * 'default' retire les surcharges (retour aux valeurs du CSS) ; sinon la
- * couleur de base est résolue puis déclinée pour le thème effectif.
+ * Préréglage → attribut data-accent seul (teintes du CSS). 'system' ou
+ * couleur libre → data-accent="system" (repli du CSS) surchargé par la
+ * couleur résolue, déclinée en --accent-deep et --on-accent.
  * @param {'default'|'system'|string} pref
  */
 export function applyAccent(pref) {
   _accentPref = pref || 'default';
   localStorage.setItem('gm-accent', _accentPref);
-  const root = document.documentElement.style;
+  const html = document.documentElement;
+  const root = html.style;
+  ACCENT_VARS.forEach(v => root.removeProperty(v));
 
-  let rgb = null;
-  if (_accentPref === 'system') rgb = resolveSystemAccent();
-  else if (_accentPref !== 'default') rgb = hexToRgb(_accentPref);
-
-  if (!rgb) {
-    // 'default', préréglage invalide ou AccentColor indisponible → CSS de base
-    ['--accent', '--accent-hover', '--accent-dim', '--on-accent'].forEach(v => root.removeProperty(v));
+  const preset = ACCENT_PRESETS[_accentPref.toLowerCase?.() ?? _accentPref];
+  if (preset) {
+    html.setAttribute('data-accent', preset);
     return;
   }
 
-  const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
-  const hsl = rgbToHsl(rgb);
+  html.setAttribute('data-accent', 'system');
+  const rgb = _accentPref === 'system' ? resolveSystemAccent() : hexToRgb(_accentPref);
+  if (!rgb) return; // AccentColor indisponible ou valeur invalide → repli CSS
 
+  const hsl = rgbToHsl(rgb);
   root.setProperty('--accent', `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`);
-  root.setProperty('--accent-hover', hslCss({ ...hsl, l: Math.min(1, Math.max(0, hsl.l + (isDark ? 0.10 : -0.10))) }));
-  root.setProperty('--accent-dim', `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${isDark ? 0.15 : 0.12})`);
-  // Texte posé sur l'accent : blanc sur accent sombre, version très foncée
-  // du même accent sinon (même logique que le --on-accent du CSS).
-  root.setProperty('--on-accent', relLuminance(rgb) > 0.4
-    ? hslCss({ ...hsl, l: 0.12 })
+  // Version foncée pour le texte en thème clair (même teinte, ~35 % de clarté)
+  root.setProperty('--accent-deep', hslCss({ ...hsl, l: Math.min(hsl.l, 0.35) }));
+  // Texte posé sur l'aplat : encre foncée sur accent clair, blanc sinon
+  root.setProperty('--on-accent', relLuminance(rgb) > 0.3
+    ? 'oklch(0.17 0.02 60)'
     : '#ffffff');
 }
 
@@ -148,7 +163,8 @@ function updateThemeColorMeta(theme) {
   document.querySelectorAll('meta[name="theme-color"]').forEach(m => m.remove());
   const meta = document.createElement('meta');
   meta.name = 'theme-color';
-  meta.content = isDark ? '#1c1f26' : '#f2f3f7';
+  meta.content = isDark ? '#110e0b' : '#f6f3ed'; // --bg de css/variables.css
+
   document.head.appendChild(meta);
 }
 

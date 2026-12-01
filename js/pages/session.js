@@ -841,7 +841,7 @@ export default class SessionOverlay {
     const timerEl = document.getElementById('session-timer');
     if (timerEl) timerEl.textContent = display;
     const barTimerEl = document.getElementById('session-bar-timer');
-    if (barTimerEl) barTimerEl.textContent = display;
+    if (barTimerEl) barTimerEl.textContent = t('session.elapsed', { t: display });
     this._updateBarCountdown();
   }
 
@@ -906,9 +906,14 @@ export default class SessionOverlay {
 
   _renderBar() {
     this._bar.innerHTML = `
-      <span class="session-bar__name">${escapeHtml(this._session.name)}</span>
+      <i class="fa-solid fa-dumbbell session-bar__icon" aria-hidden="true"></i>
+      <span class="session-bar__info">
+        <span class="session-bar__name">${escapeHtml(this._session.name)}</span>
+        <span class="session-bar__timer" id="session-bar-timer">${escapeHtml(t('session.elapsed', { t: this._formatElapsed(this._elapsed) }))}</span>
+      </span>
       <span class="session-bar__countdown" id="session-bar-countdown"></span>
-      <span class="session-bar__timer" id="session-bar-timer">${this._formatElapsed(this._elapsed)}</span>`;
+      <i class="fa-solid fa-chevron-up session-bar__caret" aria-hidden="true"></i>
+      <span class="session-bar__track" id="session-bar-track" aria-hidden="true"></span>`;
     this._updateBarCountdown();
     // Note: bar click is handled by the constructor-bound listener on this._bar
   }
@@ -924,12 +929,20 @@ export default class SessionOverlay {
     const secs = this._globalInterval ? this._globalRemaining
                : this._restActive()   ? this._restRemaining
                : null;
+    const total = this._globalInterval ? this._globalTotal : this._restTotal;
+    // Filet du bas de la barre : se vide avec le minuteur
+    const track = document.getElementById('session-bar-track');
+    if (track) {
+      track.style.width = secs !== null && total > 0
+        ? `${Math.min(100, (secs / total) * 100)}%`
+        : '0';
+    }
     if (secs === null) {
       el.textContent = '';
       el.classList.remove('session-bar__countdown--visible');
       return;
     }
-    el.innerHTML = `<i class="fa-regular fa-stopwatch"></i> ${this._formatRestTime(secs)}`;
+    el.innerHTML = `<i class="fa-regular fa-stopwatch" aria-hidden="true"></i> ${this._formatRestTime(secs)}`;
     el.classList.add('session-bar__countdown--visible');
   }
 

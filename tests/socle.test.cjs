@@ -794,16 +794,97 @@ module.exports = [
         'light',
         'thème posé sans attendre les modules'
       );
+      assert.strictEqual(
+        await page.evaluate(() => document.documentElement.getAttribute('data-accent')),
+        'purple',
+        'accent posé sans attendre les modules'
+      );
       await page.unroute('**/js/app.js');
 
       // Démarrage normal : l'accent de localStorage n'est plus écrasé au chargement
       await page.reload();
       await page.waitForSelector('#page-container .page');
       assert.strictEqual(await page.evaluate(() => localStorage.getItem('gm-accent')), '#7c5cbf');
+      assert.strictEqual(await page.evaluate(() => document.documentElement.getAttribute('data-accent')), 'purple');
+      // Une couleur hors préréglages est déclinée à la volée, en ligne
+      await page.evaluate(async () => (await import('./js/theme.js')).applyAccent('#123456'));
+      assert.strictEqual(await page.evaluate(() => document.documentElement.getAttribute('data-accent')), 'system');
       assert.strictEqual(
         await page.evaluate(() => document.documentElement.style.getPropertyValue('--accent')),
-        'rgb(124, 92, 191)'
+        'rgb(18, 52, 86)'
       );
+    },
+  },
+
+  {
+    name: 'identité : polices embarquées, titre en capitales avec point d\'accent, tuile Entraînement, toast inversé',
+    options: { keepTextTransform: true },
+    async run(h) {
+      const { page } = h;
+      await h.goto('historique');
+
+      // Polices locales réellement chargées (hors ligne : aucune requête externe)
+      const fonts = await page.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.all([
+          document.fonts.load('900 30px Archivo'),
+          document.fonts.load('500 11px "IBM Plex Mono"'),
+        ]);
+        return {
+          archivo: document.fonts.check('900 30px Archivo'),
+          mono: document.fonts.check('500 11px "IBM Plex Mono"'),
+          body: getComputedStyle(document.body).fontFamily,
+        };
+      });
+      assert.ok(fonts.archivo && fonts.mono, 'Archivo et IBM Plex Mono chargées');
+      assert.match(fonts.body, /^Archivo/);
+
+      // Titre : capitales, point final en couleur d'accent (pseudo-élément)
+      const title = page.locator('.page-title').first();
+      assert.strictEqual(await title.innerText(), 'HISTORIQUE');
+      const dot = await title.evaluate((el) => {
+        const after = getComputedStyle(el, '::after');
+        return { content: after.content, color: after.color };
+      });
+      assert.strictEqual(dot.content, '"."');
+      const accentText = await page.evaluate(() => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--accent-text)';
+        document.body.appendChild(probe);
+        const c = getComputedStyle(probe).color;
+        probe.remove();
+        return c;
+      });
+      assert.strictEqual(dot.color, accentText);
+
+      // Onglet Entraînement : tuile d'accent, même quand un autre onglet est actif
+      const tile = page.locator('.bottom-nav__item--main .bottom-nav__tile');
+      assert.strictEqual(await tile.count(), 1);
+      const tileBg = await tile.evaluate((el) => getComputedStyle(el).backgroundColor);
+      const accent = await page.evaluate(() => {
+        const probe = document.createElement('span');
+        probe.style.color = 'var(--accent)';
+        document.body.appendChild(probe);
+        const c = getComputedStyle(probe).color;
+        probe.remove();
+        return c;
+      });
+      assert.strictEqual(tileBg, accent);
+
+      // Toast : icône du type + texte, fond = couleur du texte (inversé)
+      await page.evaluate(async () => {
+        const { showToast } = await import('./js/components/toast.js');
+        showToast('Erreur <b>test</b>', 'error', { duration: 0 });
+      });
+      const toast = page.locator('.toast--error');
+      assert.strictEqual(await toast.locator('.toast__icon.fa-circle-exclamation').count(), 1);
+      assert.strictEqual(await toast.locator('.toast__text').textContent(), 'Erreur <b>test</b>');
+      const inverse = await toast.evaluate((el) => {
+        const s = getComputedStyle(el);
+        const body = getComputedStyle(document.body);
+        return s.backgroundColor === body.color && s.color === body.backgroundColor;
+      });
+      assert.ok(inverse, 'toast aux couleurs inversées');
     },
   },
 

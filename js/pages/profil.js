@@ -959,8 +959,12 @@ export default class ProfilPage {
     toast.className = 'toast toast--info profil-undo';
     toast.setAttribute('role', 'status');
 
+    const icon = document.createElement('i');
+    icon.className = 'fa-solid fa-trash toast__icon';
+    icon.setAttribute('aria-hidden', 'true');
+
     const text = document.createElement('span');
-    text.className = 'profil-undo__text';
+    text.className = 'toast__text profil-undo__text';
     text.textContent = message;
 
     const button = document.createElement('button');
@@ -968,7 +972,7 @@ export default class ProfilPage {
     button.className = 'profil-undo__btn';
     button.textContent = t('widget.undo');
 
-    toast.append(text, button);
+    toast.append(icon, text, button);
     container.appendChild(toast);
 
     let gone = false;
@@ -1390,17 +1394,20 @@ export default class ProfilPage {
    */
   _accentSwatchesHtml() {
     const current = getAccentPref();
-    const swatches = [];
+    // Teintes = --accent de css/variables.css pour chaque data-accent
+    // (les valeurs enregistrées restent les anciennes, cf. ACCENT_PRESETS).
+    const swatches = [
+      { value: 'default', label: t('settings.accent_default'), css: 'oklch(0.82 0.13 205)', icon: '' },
+      { value: '#7c5cbf', label: t('settings.accent_violet'), css: 'oklch(0.74 0.16 300)', icon: '' },
+      { value: '#3fae62', label: t('settings.accent_green'),  css: 'oklch(0.82 0.17 150)', icon: '' },
+      { value: '#e8892e', label: t('settings.accent_orange'), css: 'oklch(0.77 0.16 55)',  icon: '' },
+      { value: '#e05585', label: t('settings.accent_pink'),   css: 'oklch(0.76 0.16 355)', icon: '' },
+    ];
     if (supportsSystemAccent()) {
-      swatches.push({ value: 'system', label: t('settings.accent_system'), css: 'AccentColor', icon: '<i class="fa-solid fa-gear" aria-hidden="true"></i>' });
+      swatches.push({ value: 'system', label: t('settings.accent_system'),
+        css: 'conic-gradient(oklch(0.8 0.08 265), oklch(0.8 0.08 150), oklch(0.8 0.08 30), oklch(0.8 0.08 265))',
+        icon: '<i class="fa-solid fa-gear" aria-hidden="true"></i>' });
     }
-    swatches.push(
-      { value: 'default', label: t('settings.accent_default'), css: '#3decec', icon: '' },
-      { value: '#7c5cbf', label: t('settings.accent_violet'), css: '#7c5cbf', icon: '' },
-      { value: '#3fae62', label: t('settings.accent_green'),  css: '#3fae62', icon: '' },
-      { value: '#e8892e', label: t('settings.accent_orange'), css: '#e8892e', icon: '' },
-      { value: '#e05585', label: t('settings.accent_pink'),   css: '#e05585', icon: '' },
-    );
     // Le bouton fait 44 px (cible tactile) ; la pastille visible est son contenu.
     return swatches.map(s => `
       <button type="button" class="accent-swatch${s.value === current ? ' accent-swatch--active' : ''}"

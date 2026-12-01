@@ -97,7 +97,7 @@
   padding: 0 var(--space-4);
   border-radius: var(--radius-full);
   background: var(--accent-dim);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-sm);
   font-weight: var(--fw-semi);
   transition: background var(--duration-fast) var(--ease);
@@ -164,7 +164,7 @@
   height: 40px;
   border-radius: var(--radius-md);
   background: var(--accent-dim);
-  color: var(--accent);
+  color: var(--accent-text);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -247,7 +247,7 @@
 }
 
 .ex-row .exercise-item__count {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .ex-row__arrow {
@@ -407,7 +407,7 @@
 
 .picker-option__check {
   font-size: var(--text-md);
-  color: var(--accent);
+  color: var(--accent-text);
   opacity: 0;
   flex-shrink: 0;
 }
@@ -418,7 +418,7 @@
 }
 
 .picker-option--selected .picker-option__label {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: var(--fw-semi);
 }
 
@@ -816,7 +816,7 @@
 }
 
 .ex-tab--active {
-  color: var(--accent);
+  color: var(--accent-text);
   border-bottom-color: var(--accent);
 }
 
@@ -883,7 +883,7 @@
   display: grid;
   place-items: center;
   background: var(--accent-dim);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-sm);
   font-weight: 700;
   line-height: 1;
@@ -948,7 +948,7 @@
 
 .ex-seg__btn--active {
   background: var(--accent-dim);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* ── Historique des records ── */
@@ -1115,7 +1115,7 @@
 .ex-filter__opt--on {
   background: var(--accent-dim);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: var(--fw-semi);
 }
 

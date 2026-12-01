@@ -17,11 +17,15 @@
  */
 
 // @generated-begin precache — bloc écrit par tools/build-sw.mjs (« npm run sw ») : ne pas modifier à la main
-const CACHE_VERSION = 'gm-1504bcbb9c2f';
+const CACHE_VERSION = 'gm-57074f0b83fb';
 const PRECACHE_ASSETS = [
   './assets/fontawesome/css/fa-subset.min.css',
   './assets/fontawesome/webfonts/fa-regular-400.subset.woff2',
   './assets/fontawesome/webfonts/fa-solid-900.subset.woff2',
+  './assets/fonts/archivo-latin.woff2',
+  './assets/fonts/ibm-plex-mono-400-latin.woff2',
+  './assets/fonts/ibm-plex-mono-500-latin.woff2',
+  './assets/fonts/ibm-plex-mono-600-latin.woff2',
   './assets/icons/icon-180.png',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
@@ -29,6 +33,7 @@ const PRECACHE_ASSETS = [
   './assets/icons/icon-monochrome-512.png',
   './assets/icons/icon.svg',
   './css/components.css',
+  './css/fonts.css',
   './css/layout.css',
   './css/pages/entrainement.css',
   './css/pages/exercices.css',

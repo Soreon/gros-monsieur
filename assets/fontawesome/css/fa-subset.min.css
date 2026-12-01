@@ -21,9 +21,11 @@
 .fa-chevron-down{--fa:"\f078"}
 .fa-chevron-left{--fa:"\f053"}
 .fa-chevron-right{--fa:"\f054"}
+.fa-chevron-up{--fa:"\f077"}
 .fa-circle{--fa:"\f111"}
 .fa-circle-check{--fa:"\f058"}
-.fa-circle-question{--fa:"\f059"}
+.fa-circle-exclamation{--fa:"\f06a"}
+.fa-circle-info{--fa:"\f05a"}
 .fa-clock{--fa:"\f017"}
 .fa-clock-rotate-left{--fa:"\f1da"}
 .fa-copy{--fa:"\f0c5"}
@@ -46,7 +48,6 @@
 .fa-ruler-vertical{--fa:"\f548"}
 .fa-sliders{--fa:"\f1de"}
 .fa-star{--fa:"\f005"}
-.fa-stop{--fa:"\f04d"}
 .fa-stopwatch{--fa:"\f2f2"}
 .fa-trash{--fa:"\f1f8"}
 .fa-triangle-exclamation{--fa:"\f071"}

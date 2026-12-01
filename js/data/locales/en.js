@@ -335,6 +335,7 @@ export default {
   'session.routine_empty':     'This routine has no valid exercises',
   'session.already_running':   'A workout is already in progress: finish or cancel it before starting another one.',
   'session.minimize_aria':     'Minimise workout',
+  'session.elapsed':           '{t} elapsed',
   'session.exercise_menu_aria': 'Options for {name}',
   'session.set_menu_aria':     'Set {n}: type and actions',
   'session.check_aria':        'Complete set {n}',

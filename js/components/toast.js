@@ -17,9 +17,18 @@
 //
 // Le message est du TEXTE (posé via textContent) : pas d'échappement à faire
 // par l'appelant, pas de HTML interprété. Un appui sur le message le ferme.
-// Styles : .toast, .toast--<type>, .toast--leaving (css/layout.css).
+// Styles : .toast, .toast--<type>, .toast__icon, .toast__text, .toast--leaving
+// (css/layout.css) : message inversé au-dessus de la barre d'onglets.
 
 const TYPES = ['success', 'error', 'warning', 'info'];
+
+/** Icône de chaque type (sous-ensemble Font Awesome embarqué). */
+const ICONS = {
+  success: 'fa-solid fa-circle-check',
+  error:   'fa-solid fa-circle-exclamation',
+  warning: 'fa-solid fa-triangle-exclamation',
+  info:    'fa-solid fa-circle-info',
+};
 
 /** Durée de l'animation de sortie (.toast--leaving dans layout.css). */
 const LEAVE_MS = 200;
@@ -38,11 +47,19 @@ export function showToast(message, type = 'success', opts = {}) {
 
   const duration = Number.isFinite(opts.duration) ? opts.duration : 3000;
 
+  const kind = TYPES.includes(type) ? type : 'success';
   const toast = document.createElement('div');
-  toast.className = `toast toast--${TYPES.includes(type) ? type : 'success'}`;
+  toast.className = `toast toast--${kind}`;
   // Une erreur doit être annoncée tout de suite par les lecteurs d'écran
   toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
-  toast.textContent = String(message ?? '');
+  // Icône du type (le type ne passe pas par la seule couleur), puis le texte
+  const icon = document.createElement('i');
+  icon.className = `${ICONS[kind]} toast__icon`;
+  icon.setAttribute('aria-hidden', 'true');
+  const text = document.createElement('span');
+  text.className = 'toast__text';
+  text.textContent = String(message ?? '');
+  toast.append(icon, text);
   container.appendChild(toast);
 
   let timer = null;

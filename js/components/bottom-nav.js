@@ -9,7 +9,7 @@ import { navigate, getCurrentRoute } from '../router.js';
 const NAV_ITEMS = [
   { route: 'profil',       icon: 'fa-solid fa-user',              labelKey: 'nav.profile'   },
   { route: 'historique',   icon: 'fa-solid fa-clock-rotate-left', labelKey: 'nav.history'   },
-  { route: 'entrainement', icon: 'fa-solid fa-dumbbell',          labelKey: 'nav.workout'   },
+  { route: 'entrainement', icon: 'fa-solid fa-dumbbell',          labelKey: 'nav.workout', main: true },
   { route: 'exercices',    icon: 'fa-solid fa-list',              labelKey: 'nav.exercises' },
   { route: 'mesurer',      icon: 'fa-solid fa-ruler-vertical',    labelKey: 'nav.measure'   },
 ];
@@ -33,15 +33,17 @@ export class BottomNav {
 
     this.el.innerHTML = NAV_ITEMS.map(item => {
       const isActive = item.route === current;
+      const icon = `<i class="${item.icon} bottom-nav__icon" aria-hidden="true"></i>`;
+      // Onglet central : icône posée sur une tuile d'accent, toujours visible
       return `
         <button
-          class="bottom-nav__item${isActive ? ' active' : ''}"
+          class="bottom-nav__item${item.main ? ' bottom-nav__item--main' : ''}${isActive ? ' active' : ''}"
           data-route="${item.route}"
           aria-label="${t(item.labelKey)}"
           aria-current="${isActive ? 'page' : 'false'}"
           type="button"
         >
-          <i class="${item.icon} bottom-nav__icon" aria-hidden="true"></i>
+          ${item.main ? `<span class="bottom-nav__tile">${icon}</span>` : icon}
           <span class="bottom-nav__label">${t(item.labelKey)}</span>
         </button>`;
     }).join('');

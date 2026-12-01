@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="description" content="Gros Monsieur — Suivi d'entraînement fitness et musculation">
-  <meta name="theme-color" content="#1c1f26" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f2f3f7" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#110e0b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f6f3ed" media="(prefers-color-scheme: light)">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -24,6 +24,10 @@
           theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         }
         document.documentElement.setAttribute('data-theme', theme);
+        // Accent (même table que ACCENT_PRESETS de js/theme.js)
+        var accents = { 'default': 'cyan', '#7c5cbf': 'purple', '#3fae62': 'green', '#e8892e': 'orange', '#e05585': 'pink' };
+        var accent = localStorage.getItem('gm-accent') || 'default';
+        document.documentElement.setAttribute('data-accent', accents[accent.toLowerCase()] || 'system');
       } catch (e) { /* stockage indisponible : thème sombre par défaut */ }
     })();
   </script>
@@ -36,6 +40,8 @@
   <link rel="stylesheet" href="assets/fontawesome/css/fa-subset.min.css">
 
   <!-- App styles -->
+  <link rel="preload" href="assets/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/fonts.css">
   <link rel="stylesheet" href="css/variables.css">
   <link rel="stylesheet" href="css/reset.css">
   <link rel="stylesheet" href="css/layout.css">

@@ -626,9 +626,14 @@ textarea.routine-prompt__input {
  */
 .routine-start-wrap {
   position: sticky;
-  /* La barre d'onglets recouvre le bas de la zone de défilement : sans ce
-     décalage, le bouton d'une longue routine restait caché derrière elle. */
-  bottom: calc(var(--nav-height) + var(--safe-bottom));
+  /* Collé au bas de la zone de défilement (#page-container). Chromium (Edge,
+     WebView Android) retire la marge intérieure basse de cette zone — qui
+     réserve déjà la barre d'onglets, et la barre de séance si elle est
+     visible — avant d'appliquer le décalage : 0 colle donc le bouton juste
+     au-dessus de la barre d'onglets. Ajouter ici la hauteur de la barre la
+     comptait deux fois : le bouton remontait sur le dernier élément de la
+     page (« Copier dans mes routines »), même tout en bas. */
+  bottom: 0;
   left: 0;
   right: 0;
   padding: var(--space-3) var(--space-4);
@@ -861,7 +866,7 @@ button.editor-exercise-item__main:active {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .editor-exercise-item__sets--link i { font-size: 9px; }
@@ -900,7 +905,7 @@ button.editor-exercise-item__main:active {
 .editor-add-exercise-btn:hover,
 .editor-add-exercise-btn:active {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 
@@ -1162,7 +1167,7 @@ button.editor-exercise-item__main:active {
 
 .sets-editor__add:hover,
 .sets-editor__add:active {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
 }
 
@@ -1251,7 +1256,7 @@ button.editor-exercise-item__main:active {
 .sets-editor__timer-icon {
   min-width: 44px;
   text-align: center;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-base);
   flex-shrink: 0;
 }

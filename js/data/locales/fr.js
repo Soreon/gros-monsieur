@@ -335,6 +335,7 @@ export default {
   'session.routine_empty':     'Cette routine ne contient aucun exercice valide',
   'session.already_running':   'Une séance est déjà en cours : terminez-la ou annulez-la avant d\'en démarrer une autre.',
   'session.minimize_aria':     'Réduire la séance',
+  'session.elapsed':           '{t} écoulé',
   'session.exercise_menu_aria': 'Options de l\'exercice {name}',
   'session.set_menu_aria':     'Série {n} : type et actions',
   'session.copy_prev_aria':    'Série {n} : recopier les valeurs de la dernière fois ({v})',

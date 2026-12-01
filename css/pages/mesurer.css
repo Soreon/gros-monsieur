@@ -126,7 +126,7 @@
 /* Icône Font Awesome en haut de la carte */
 .measure-card__icon {
   font-size: 20px;
-  color: var(--accent);
+  color: var(--accent-text);
   line-height: 1;
   margin-bottom: var(--space-1);
   flex-shrink: 0;
@@ -167,7 +167,7 @@
 
 /* Delta positif (hausse) */
 .measure-card__delta--up {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* Delta négatif (baisse) */
@@ -213,7 +213,7 @@
   justify-content: center;
   border-radius: var(--radius-full);
   background: var(--accent-dim);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: var(--text-md);
   line-height: 1;
   transition:
@@ -383,7 +383,7 @@
 }
 
 .measure-entry__delta--up {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 .measure-entry__delta--down {
