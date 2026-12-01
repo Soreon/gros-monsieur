@@ -104,6 +104,23 @@ async function gotoFiche(h, id) {
   await h.page.waitForSelector('#ex-fiche');
 }
 
+/** Affiche un onglet de la fiche : 'about' | 'history' | 'charts' | 'records'. */
+async function showTab(page, tab) {
+  await page.click(`#ex-tab-${tab}`);
+  await page.waitForSelector(`#ex-fiche[data-tab="${tab}"]`);
+}
+
+/** Coche des filtres dans la modale de la liste (libellés affichés), puis la ferme. */
+async function pickFilters(page, labels) {
+  await page.click('#ex-btn-filter');
+  await page.waitForSelector('#modal-overlay .ex-filter__opt');
+  for (const label of labels) {
+    await page.locator('#modal-overlay .ex-filter__opt', { hasText: label }).click();
+  }
+  await page.click('[data-action="filter-done"]');
+  await page.waitForFunction(() => document.getElementById('modal-overlay').classList.contains('hidden'));
+}
+
 const record = (page, id) =>
   page.locator(`[data-record="${id}"] .ex-record__value`).innerText();
 const recordSub = (page, id) =>
@@ -213,8 +230,7 @@ module.exports = [
       await page.waitForSelector('.ex-row');
 
       // Filtre « Pectoraux »
-      await page.click('#ex-btn-filter');
-      await page.locator('#modal-overlay .picker-option', { hasText: 'Pectoraux' }).click();
+      await pickFilters(page, ['Pectoraux']);
       assert.strictEqual(await modalOpen(page), false);
       assert.match(await page.locator('#ex-chips .ex-chip').innerText(), /Pectoraux/);
 
@@ -267,7 +283,7 @@ module.exports = [
   // ── Fiche : contenu ────────────────────────────────────────────────────────
 
   {
-    name: 'fiche : ouverte par son adresse — records, courbe et historique exacts',
+    name: 'fiche : ouverte par son adresse — quatre onglets, records, courbe et historique exacts',
     async run(h) {
       const { page } = h;
       await h.goto('exercices');
@@ -283,23 +299,51 @@ module.exports = [
       assert.strictEqual(await page.locator('[data-action="fiche-archive"]').count(), 1);
       assert.strictEqual(await page.locator('[data-action="fiche-edit"]').count(), 0);
       assert.strictEqual(await page.locator('[data-action="fiche-delete"]').count(), 0);
-      assert.match(await page.locator('.ex-fiche__hint').first().innerText(), /catalogue/);
+      assert.match(await page.locator('#ex-fiche-panel').innerText(), /Exercice du catalogue/);
+
+      // Quatre onglets, « À propos » d'abord ; les flèches passent de l'un à l'autre
+      assert.deepStrictEqual(
+        await page.locator('.ex-tab').allInnerTexts(),
+        ['À propos', 'Historique', 'Graphiques', 'Records']
+      );
+      assert.strictEqual(await page.locator('.ex-tab[aria-selected="true"]').innerText(), 'À propos');
+      assert.strictEqual(await page.locator('.ex-record, .ex-session, .ex-chart').count(), 0);
+      await page.locator('#ex-tab-about').focus();
+      await page.keyboard.press('ArrowLeft');
+      assert.strictEqual(await page.locator('#ex-fiche').getAttribute('data-tab'), 'records');
+      assert.strictEqual(await page.evaluate(() => document.activeElement.id), 'ex-tab-records');
+      await page.keyboard.press('ArrowRight');
+      assert.strictEqual(await page.locator('#ex-fiche').getAttribute('data-tab'), 'about');
+      const aboutTargets = await minSize(page, '#ex-fiche button');
+      assert.ok(aboutTargets.height >= 44 && aboutTargets.width >= 44, JSON.stringify(aboutTargets));
+      await shot(h, 'exercices-fiche-apropos-sombre');
 
       // Records
+      await showTab(page, 'records');
       assert.strictEqual(await record(page, 'e1rm'), '107,5 kg');
+      assert.match(await recordSub(page, 'e1rm'), /^85 kg × 8 · /);
       assert.strictEqual(await record(page, 'heaviest'), '100 kg');
       assert.match(await recordSub(page, 'heaviest'), /^× 1 · /);
-      assert.strictEqual(await record(page, 'best-set'), '85 kg × 8');
+      assert.strictEqual(await record(page, 'volume'), '680 kg');
       assert.strictEqual(await record(page, 'sessions'), '3');
       assert.strictEqual(await record(page, 'last'), 'Il y a 3 jours');
+      const recordTargets = await minSize(page, '#ex-fiche button');
+      assert.ok(recordTargets.height >= 44 && recordTargets.width >= 44, JSON.stringify(recordTargets));
+      await shot(h, 'exercices-fiche-records-sombre');
 
       // Courbe : un point par séance avec charge, étiquette du dernier
+      await showTab(page, 'charts');
       const chart = page.locator('[data-chart="e1rm"] svg');
       assert.strictEqual(await chart.locator('circle').count(), 3);
       assert.match(await chart.getAttribute('aria-label'), /3 séances : de 101,5 kg à 105 kg/);
       assert.ok((await chart.locator('text').allTextContents()).includes('105 kg'), 'valeur du dernier point');
 
+      const chartTargets = await minSize(page, '#ex-fiche button');
+      assert.ok(chartTargets.height >= 44 && chartTargets.width >= 44, JSON.stringify(chartTargets));
+      await shot(h, 'exercices-fiche-graphiques-sombre');
+
       // Historique : la plus récente d'abord ; la séance sans série validée n'y est pas
+      await showTab(page, 'history');
       assert.deepStrictEqual(
         await page.locator('.ex-session').evaluateAll((els) => els.map((e) => e.dataset.sessionId)),
         ['s3', 's2', 's1']
@@ -335,13 +379,19 @@ module.exports = [
       const targets = await minSize(page, '#ex-fiche button');
       assert.ok(targets.height >= 44 && targets.width >= 44, JSON.stringify(targets));
 
-      await shot(h, 'exercices-fiche-sombre');
-      await page.evaluate(() => { document.getElementById('page-container').scrollTop = 520; });
+      assert.strictEqual(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+        true,
+        'pas de débordement horizontal'
+      );
+
       await shot(h, 'exercices-fiche-historique-sombre');
       await setTheme(page, 'light');
       await shot(h, 'exercices-fiche-historique-clair');
-      await page.evaluate(() => { document.getElementById('page-container').scrollTop = 0; });
-      await shot(h, 'exercices-fiche-clair');
+      for (const [tab, name] of [['about', 'apropos'], ['charts', 'graphiques'], ['records', 'records']]) {
+        await showTab(page, tab);
+        await shot(h, `exercices-fiche-${name}-clair`);
+      }
 
       // Fiche ouverte par son adresse : « ← » mène à la liste
       await page.click('[data-action="fiche-back"]');
@@ -360,9 +410,12 @@ module.exports = [
       await gotoFiche(h, SQUAT);
       assert.strictEqual(await page.locator('#ex-fiche').getAttribute('data-state'), 'empty');
       assert.strictEqual(await page.locator('.ex-fiche__name').innerText(), 'Squat (Barre)');
-      assert.match(await page.locator('.ex-fiche__empty').innerText(), /Pas encore de séance/);
-      assert.strictEqual(await page.locator('.ex-record, .ex-session, .ex-chart').count(), 0);
       assert.strictEqual(await page.locator('[data-action="fiche-archive"]').count(), 1, 'actions disponibles');
+      for (const tab of ['history', 'charts', 'records']) {
+        await showTab(page, tab);
+        assert.match(await page.locator('.ex-fiche__empty').innerText(), /Pas encore de séance/);
+        assert.strictEqual(await page.locator('.ex-record, .ex-session, .ex-chart').count(), 0);
+      }
       await shot(h, 'exercices-fiche-vide-sombre');
       await setTheme(page, 'light');
       await shot(h, 'exercices-fiche-vide-clair');
@@ -391,22 +444,34 @@ module.exports = [
       await recompute(page);
 
       await gotoFiche(h, ids.bodyweight);
-      assert.strictEqual(await record(page, 'best-set'), '12 rép.');
-      assert.strictEqual(await page.locator('[data-record="e1rm"], [data-record="heaviest"]').count(), 0);
+      await showTab(page, 'records');
+      assert.strictEqual(await record(page, 'reps'), '12 réps');
+      assert.strictEqual(
+        await page.locator('[data-record="e1rm"], [data-record="heaviest"], [data-record="volume"], #ex-fiche-rm').count(),
+        0
+      );
       assert.strictEqual(await record(page, 'sessions'), '1');
+      assert.strictEqual(await record(page, 'sets'), '2');
+      assert.strictEqual(await record(page, 'total-reps'), '20');
+      await showTab(page, 'charts');
       assert.strictEqual(await page.locator('[data-chart="none"]').count(), 1);
+      await showTab(page, 'history');
       assert.deepStrictEqual(
         await page.locator('.ex-set__value').allInnerTexts(),
-        ['8 rép.', '12 rép.', '6 rép.']
+        ['8 réps', '12 réps', '6 réps']
       );
       await shot(h, 'exercices-fiche-poids-du-corps');
 
       await gotoFiche(h, ids.duration);
-      assert.strictEqual(await record(page, 'best-set'), '1m 35s');
-      assert.deepStrictEqual(await page.locator('.ex-set__value').allInnerTexts(), ['1m 35s', '1m']);
+      await showTab(page, 'records');
+      assert.strictEqual(await record(page, 'duration'), '1:35');
+      await showTab(page, 'history');
+      assert.deepStrictEqual(await page.locator('.ex-set__value').allInnerTexts(), ['1:35', '1:00']);
 
       await gotoFiche(h, SQUAT);
+      await showTab(page, 'records');
       assert.strictEqual(await record(page, 'e1rm'), '116,5 kg');
+      await showTab(page, 'charts');
       assert.strictEqual(await page.locator('[data-chart="none"]').count(), 1, 'une seule séance : pas de courbe');
     },
   },
@@ -431,8 +496,10 @@ module.exports = [
       await gotoFiche(h, id);
       assert.match(await page.locator('.ex-fiche__badges').innerText(), /Personnalisé/);
       assert.strictEqual(await page.locator('.ex-fiche__meta').innerText(), 'Haltère · Biceps');
+      await showTab(page, 'records');
       assert.strictEqual(await record(page, 'heaviest'), '22,5 kg');
 
+      await showTab(page, 'about');
       await page.click('[data-action="fiche-edit"]');
       await page.waitForSelector('#ex-form');
       assert.match(await page.locator('#ex-form-title').innerText(), /Modifier l'exercice/);
@@ -490,6 +557,7 @@ module.exports = [
       assert.deepStrictEqual(names, ['c1:Bench Press (Barre)', 'c1:Curl au pupitre', 'c2:Curl au pupitre']);
 
       // L'historique de la fiche est toujours là
+      await showTab(page, 'history');
       assert.strictEqual(await page.locator('.ex-session').count(), 2);
 
       // Renommage vers un nom déjà pris, en contournant la vérification : la
@@ -642,9 +710,11 @@ module.exports = [
       assert.match(await page.locator('[data-badge="archived"]').innerText(), /Archivé/);
       assert.strictEqual(await page.locator('[data-action="fiche-restore"]').count(), 1);
       assert.strictEqual(await page.locator('[data-action="fiche-archive"]').count(), 0);
-      assert.match(await page.locator('.ex-fiche__hint').first().innerText(), /Archivé/);
-      assert.strictEqual(await page.locator('.ex-session').count(), 3, 'historique toujours affiché');
+      assert.match(await page.locator('#ex-fiche-panel').innerText(), /Archivé : il n'est plus proposé/);
       await shot(h, 'exercices-fiche-archivee');
+      await showTab(page, 'history');
+      assert.strictEqual(await page.locator('.ex-session').count(), 3, 'historique toujours affiché');
+      await showTab(page, 'about');
 
       const archived = await h.dbCall('dbGet', 'exercises', BENCH);
       assert.strictEqual(archived.isArchived, true);
@@ -720,7 +790,7 @@ module.exports = [
       await page.waitForSelector('#modal-overlay .picker-option');
       assert.deepStrictEqual(
         await page.locator('#modal-overlay .picker-option__label').allInnerTexts(),
-        ['Nom (A → Z)', 'Nom (Z → A)', 'Les plus utilisés']
+        ['Nom (A → Z)', 'Nom (Z → A)', 'Les plus utilisés', 'Dernière exécution']
       );
       const options = await minSize(page, '#modal-overlay .picker-option');
       assert.ok(options.height >= 44, JSON.stringify(options));
@@ -735,10 +805,18 @@ module.exports = [
       // Filtre au clavier, pastille pour le retirer
       await page.locator('#ex-btn-filter').focus();
       await page.keyboard.press('Enter');
-      await page.waitForSelector('#modal-overlay .picker-option');
-      assert.strictEqual(await page.locator('#modal-overlay .picker-option').count(), 13, 'Tous + 12 groupes');
-      await page.locator('#modal-overlay .picker-option', { hasText: 'Jambes' }).press('Enter');
+      await page.waitForSelector('#modal-overlay .ex-filter__opt');
+      assert.strictEqual(await page.locator('#modal-overlay .ex-filter__opt').count(), 20, '12 parties du corps + 8 catégories');
+      const filterTargets = await minSize(page, '#modal-overlay button');
+      assert.ok(filterTargets.height >= 44 && filterTargets.width >= 44, JSON.stringify(filterTargets));
+      await page.locator('#modal-overlay .ex-filter__opt', { hasText: 'Jambes' }).press('Enter');
+      assert.strictEqual(
+        await page.locator('#modal-overlay .ex-filter__opt[aria-pressed="true"]').innerText(),
+        'Jambes'
+      );
+      await page.locator('[data-action="filter-done"]').press('Enter');
       await page.waitForFunction(() => document.getElementById('modal-overlay').classList.contains('hidden'));
+      assert.strictEqual(await page.evaluate(() => document.activeElement?.id), 'ex-btn-filter', 'le focus revient au bouton');
       assert.ok((await page.locator('.ex-row').count()) < names.length);
       const chip = await minSize(page, '#ex-chips .ex-chip');
       assert.ok(chip.height >= 44 && chip.width >= 44, JSON.stringify(chip));
@@ -785,7 +863,7 @@ module.exports = [
       await page.click('#ex-btn-sort');
       assert.deepStrictEqual(
         await page.locator('#modal-overlay .picker-option__label').allInnerTexts(),
-        ['Name (A → Z)', 'Name (Z → A)', 'Most used']
+        ['Name (A → Z)', 'Name (Z → A)', 'Most used', 'Last performed']
       );
       await page.keyboard.press('Escape');
 
@@ -796,6 +874,13 @@ module.exports = [
       await page.locator('#ex-search-close').click();
       await page.locator(`.ex-row[data-id="${BENCH}"]`).click();
       await page.waitForSelector('#ex-fiche');
+      assert.deepStrictEqual(
+        await page.locator('.ex-tab').allInnerTexts(),
+        ['About', 'History', 'Charts', 'Records']
+      );
+      await page.waitForSelector('#ex-fiche-instructions:not([hidden]) .ex-steps__item');
+      assert.match(await page.locator('#ex-fiche-instructions').innerText(), /Lie flat on a bench/);
+      await showTab(page, 'history');
       assert.match(await page.locator('#ex-fiche').innerText(), /No workout yet/);
       assert.strictEqual(await page.getAttribute('[data-action="fiche-back"]', 'aria-label'), 'Back');
     },
@@ -972,6 +1057,8 @@ module.exports = [
       await page.waitForSelector(`.ex-row[data-id="${id}"]`);
 
       const longPress = async (selector) => {
+        // Le catalogue est long : la ligne peut être sous le bas de l'écran
+        await page.locator(selector).scrollIntoViewIfNeeded();
         const box = await page.locator(selector).boundingBox();
         await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
         await page.mouse.down();
@@ -1033,9 +1120,13 @@ module.exports = [
         document.querySelector('#ex-fiche').setAttribute('data-marque', '1');
         document.dispatchEvent(new CustomEvent('session-complete', { bubbles: true }));
       });
+      await page.waitForFunction(() => document.querySelector('#ex-fiche')?.dataset.state === 'ready');
+      await showTab(page, 'history');
       await page.waitForSelector('.ex-session[data-session-id="f1"]');
+      await showTab(page, 'records');
       assert.match(await record(page, 'last'), /^Aujourd.hui$/);
-      assert.strictEqual(await record(page, 'best-set'), '50 kg × 5');
+      assert.strictEqual(await record(page, 'volume'), '250 kg');
+      assert.match(await recordSub(page, 'volume'), /^50 kg × 5 · /);
 
       // « ← » fait toujours un vrai retour vers la liste
       await page.click('[data-action="fiche-back"]');

@@ -16,8 +16,8 @@ const assert = require('node:assert');
  * EXERCISES_SEED_VERSION (sinon la modification n'arrive jamais chez les
  * utilisateurs existants), puis reporter ici la version et l'empreinte.
  */
-const CATALOG_VERSION = 2;
-const CATALOG_FINGERPRINT = '83-d31f8652';
+const CATALOG_VERSION = 3;
+const CATALOG_FINGERPRINT = '293-46c019df';
 
 /** Recharge la page : l'appli redémarre et relance initDB(). */
 async function restart(h) {
