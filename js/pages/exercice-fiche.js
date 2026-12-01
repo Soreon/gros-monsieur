@@ -42,7 +42,6 @@
 import { t, tn, getLocale } from '../i18n.js';
 import {
   escapeHtml,
-  colorForId,
   formatWeight,
   formatNumber,
   formatDate,
@@ -548,13 +547,12 @@ export default class ExerciceFiche {
     const isCustom = ex.isCustom === true;
     const archived = ex.isArchived === true;
     const name     = String(ex.name ?? '');
-    const color    = colorForId(String(ex.id));
     const meta     = [categoryLabel(ex.category), muscleLabel(ex.muscleGroup)].filter(Boolean).join(' · ');
 
     const badges = [
       isCustom ? `<span class="badge badge--accent">${escapeHtml(t('exercises.detail_custom'))}</span>` : '',
       archived
-        ? `<span class="badge badge--warning" data-badge="archived">
+        ? `<span class="badge badge--muted" data-badge="archived">
              <i class="fa-solid fa-box-archive" aria-hidden="true"></i>
              ${escapeHtml(t('exercises.detail_archived'))}
            </span>`
@@ -578,9 +576,6 @@ export default class ExerciceFiche {
         ${this._barHtml()}
 
         <header class="ex-fiche__head">
-          <span class="exercise-item__icon ex-fiche__icon" style="background:${color}22;color:${color};" aria-hidden="true">
-            ${escapeHtml(name.trim().charAt(0).toUpperCase() || '?')}
-          </span>
           <div class="ex-fiche__identity">
             <h1 class="ex-fiche__name">${escapeHtml(name)}</h1>
             ${meta ? `<p class="ex-fiche__meta">${escapeHtml(meta)}</p>` : ''}
