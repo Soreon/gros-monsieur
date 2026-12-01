@@ -944,4 +944,47 @@ module.exports = [
         'après import, la base est déjà cohérente avec recomputeDerived');
     },
   },
+
+  {
+    name: 'import Strong : export 2026 (virgules, fuseau, repos et note en colonnes)',
+    async run(h) {
+      await h.goto('profil');
+
+      const out = await h.page.evaluate(async () => {
+        const { parseStrongCsv } = await import('./js/utils/strong-import.js');
+        const csv = [
+          '﻿Date,Timezone,Workout,Workout Duration (s),Group,Exercise,Set,Weight (kg),Reps,RPE,Distance (m),Duration (s),Rest Timer (s),Workout Notes,Exercise Notes',
+          '2024-06-24 18:22:29,Europe/Paris (+02:00) [device],Pecs & Triceps,4262,,Bench Press (Barbell),1,120,8,,,,90,,',
+          '2024-06-24 18:22:29,Europe/Paris (+02:00) [device],Pecs & Triceps,4262,,Bench Press (Barbell),2,120,6,,,,0,,',
+          '2024-06-24 18:22:29,Europe/Paris (+02:00) [device],Pecs & Triceps,4262,A,"Chest Fly, Cable",1,45,8,,,,,,"20°, prise large"',
+          '2024-06-24 18:22:29,Europe/Paris (+02:00) [device],Pecs & Triceps,4262,A,"Chest Fly, Cable",D,30,10,,,,,,"20°, prise large"',
+          '2024-06-24 18:22:29,Europe/Paris (+02:00) [device],Pecs & Triceps,4262,,Plank,1,,,,,60,,,',
+          '2024-12-02 07:05:00,Europe/Paris (+01:00),Cardio,1800,,Running,1,,,,5000,1500,,,',
+        ].join('\r\n');
+        const { workouts, exerciseNames } = parseStrongCsv(csv);
+        return { workouts, names: exerciseNames };
+      });
+
+      assert.strictEqual(out.workouts.length, 2);
+      const [push, cardio] = out.workouts;
+      assert.strictEqual(push.name, 'Pecs & Triceps');
+      assert.strictEqual(push.startTime, Date.UTC(2024, 5, 24, 16, 22, 29), 'heure de Paris en été (+02:00)');
+      assert.strictEqual(push.durationSec, 4262);
+      assert.strictEqual(cardio.startTime, Date.UTC(2024, 11, 2, 6, 5, 0), 'heure de Paris en hiver (+01:00)');
+
+      const [bench, fly, plank] = push.exercises;
+      assert.deepStrictEqual(bench.sets.map((s) => s.type), ['normal', 'timer', 'normal'],
+        'le repos de la série 1 devient un minuteur à sa suite ; 0 est ignoré');
+      assert.strictEqual(bench.sets[1].duration, 90);
+      assert.strictEqual(fly.name, 'Chest Fly, Cable', 'virgule entre guillemets');
+      assert.strictEqual(fly.note, '20°, prise large', 'note répétée sur chaque série, reprise une fois');
+      assert.deepStrictEqual(fly.sets.map((s) => [s.type, s.weight, s.reps]), [['normal', 45, 8], ['drop', 30, 10]]);
+      assert.strictEqual(plank.sets[0].duration, 60);
+      assert.strictEqual(cardio.exercises[0].sets[0].distance, 5);
+      assert.strictEqual(cardio.exercises[0].sets[0].duration, 1500);
+
+      assert.deepStrictEqual(out.names.map((n) => [n.name, n.workoutCount]),
+        [['Bench Press (Barbell)', 1], ['Chest Fly, Cable', 1], ['Plank', 1], ['Running', 1]]);
+    },
+  },
 ];

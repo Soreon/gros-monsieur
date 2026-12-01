@@ -2,11 +2,15 @@
  * strong-import.js — Import de séances depuis un export CSV de l'app Strong
  * Gros Monsieur PWA
  *
- * Format d'entrée : CSV exporté par Strong (séparateur ';', champs entre
- * guillemets doubles, retours à la ligne possibles à l'intérieur des champs).
- * En-tête attendu :
- *   Workout #;Date;Workout Name;Duration (sec);Exercise Name;Set Order;
- *   Weight (kg);Reps;RPE;Distance (meters);Seconds;Notes;Workout Notes
+ * Formats d'entrée (champs entre guillemets doubles possibles, retours à la
+ * ligne permis à l'intérieur des champs) :
+ *  - ancien export Strong, séparateur ';' :
+ *      Workout #;Date;Workout Name;Duration (sec);Exercise Name;Set Order;
+ *      Weight (kg);Reps;RPE;Distance (meters);Seconds;Notes;Workout Notes
+ *  - export Strong 2026, séparateur ',' :
+ *      Date,Timezone,Workout,Workout Duration (s),Group,Exercise,Set,
+ *      Weight (kg),Reps,RPE,Distance (m),Duration (s),Rest Timer (s),
+ *      Workout Notes,Exercise Notes
  *
  * Flux : pickCsvFile() → parseStrongCsv() → suggestMatches() → runImport().
  * Les sessions produites suivent EXACTEMENT le schéma de _finishSession()
@@ -18,7 +22,8 @@ import { uid, normalize } from './helpers.js';
 import { computeDerived } from './stats.js';
 import { dbTransaction } from '../db.js';
 
-/** En-tête exact d'un export CSV Strong (13 colonnes, séparateur ';'). */
+/** En-tête exact de l'ancien export CSV Strong (13 colonnes, séparateur ';').
+ *  C'est aussi le format de l'export CSV de Gros Monsieur (export.js). */
 const STRONG_HEADER = [
   'Workout #', 'Date', 'Workout Name', 'Duration (sec)', 'Exercise Name',
   'Set Order', 'Weight (kg)', 'Reps', 'RPE', 'Distance (meters)',
@@ -30,6 +35,26 @@ const COL = {
   workout: 0, date: 1, name: 2, duration: 3, exercise: 4,
   order: 5, weight: 6, reps: 7, rpe: 8, distance: 9,
   seconds: 10, notes: 11, workoutNotes: 12,
+};
+
+/**
+ * En-tête du nouvel export CSV Strong (2026 : 15 colonnes, séparateur ',').
+ * Plus de « Workout # » : une séance se reconnaît à sa date et à son nom.
+ * Le minuteur de repos et la note d'exercice ne sont plus des lignes à part
+ * mais des colonnes de chaque série (la note y est répétée). « Group » est la
+ * lettre de superset (sans équivalent ici, ignorée).
+ */
+const STRONG_HEADER_2026 = [
+  'Date', 'Timezone', 'Workout', 'Workout Duration (s)', 'Group', 'Exercise',
+  'Set', 'Weight (kg)', 'Reps', 'RPE', 'Distance (m)', 'Duration (s)',
+  'Rest Timer (s)', 'Workout Notes', 'Exercise Notes',
+];
+
+/** Index des colonnes (voir STRONG_HEADER_2026). */
+const COL_2026 = {
+  date: 0, timezone: 1, name: 2, duration: 3, group: 4, exercise: 5,
+  order: 6, weight: 7, reps: 8, rpe: 9, distance: 10, seconds: 11,
+  rest: 12, workoutNotes: 13, notes: 14,
 };
 
 /**
@@ -223,14 +248,15 @@ export function pickCsvFile() {
 // ── Parsing CSV ───────────────────────────────────────────────
 
 /**
- * Découpe un texte CSV (séparateur ';') en lignes de champs.
+ * Découpe un texte CSV en lignes de champs.
  * Petit automate : gère les champs entre guillemets, les guillemets
  * échappés ("") et les retours à la ligne à l'intérieur des champs.
  * Les lignes entièrement vides sont ignorées.
  * @param {string} text
+ * @param {string} [sep=';'] - Séparateur de champs
  * @returns {string[][]}
  */
-function _parseCsvRows(text) {
+function _parseCsvRows(text, sep = ';') {
   const rows = [];
   let row = [];
   let field = '';
@@ -252,7 +278,7 @@ function _parseCsvRows(text) {
     }
 
     if (c === '"')  { inQuotes = true; i++; continue; }
-    if (c === ';')  { pushField(); i++; continue; }
+    if (c === sep)  { pushField(); i++; continue; }
     if (c === '\r') { if (text[i + 1] === '\n') i++; pushRow(); i++; continue; }
     if (c === '\n') { pushRow(); i++; continue; }
 
@@ -280,7 +306,97 @@ function _parseLocalDate(str) {
 }
 
 /**
- * Parse le contenu d'un export CSV Strong.
+ * Parse une date de l'export Strong 2026 : heure locale du fuseau indiqué
+ * dans la colonne Timezone (« Europe/Paris (+02:00) [device] »). Le décalage
+ * donne l'instant exact ; sans décalage lisible, heure locale de l'appareil.
+ * @param {string} dateStr - "YYYY-MM-DD HH:MM:SS"
+ * @param {string} tzStr
+ * @returns {number} Timestamp ms, ou 0 si non parsable
+ */
+function _parseZonedDate(dateStr, tzStr) {
+  const d   = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(dateStr);
+  const off = /\(([+-])(\d{2}):(\d{2})\)/.exec(tzStr || '');
+  if (!d || !off) return _parseLocalDate(dateStr);
+  const offsetMin = (off[1] === '-' ? -1 : 1) * (+off[2] * 60 + +off[3]);
+  return Date.UTC(+d[1], +d[2] - 1, +d[3], +d[4], +d[5], +(d[6] || 0)) - offsetMin * 60000;
+}
+
+/** Vrai si `header` (trimé) est exactement `expected`. */
+function _headerIs(header, expected) {
+  return header.length === expected.length && expected.every((h, i) => header[i] === h);
+}
+
+/**
+ * Ramène chaque ligne d'un export Strong, ancien ou 2026, à une forme commune.
+ * @param {string} text
+ * @returns {{
+ *   key: string, name: string, startTime: number, durationSec: number,
+ *   exercise: string, order: string, weight: string, reps: string,
+ *   seconds: string, distance: string, note: string, rest: string|null,
+ * }[]}
+ *   `order` vaut un numéro, W/D/F, ou (ancien format) 'Rest Timer' / 'Note'.
+ *   `rest` (2026) : repos programmé après la série, en secondes ; null avant.
+ * @throws {Error} Si l'en-tête ne correspond à aucun export Strong connu
+ */
+function _readStrongRecords(text) {
+  const clean = String(text ?? '').replace(/^\uFEFF/, '');
+  const firstLine = clean.split(/\r?\n/, 1)[0];
+
+  // Ancien format (';')
+  let rows = _parseCsvRows(clean, ';');
+  if (rows.length > 0 && _headerIs(rows[0].map((h) => h.trim()), STRONG_HEADER)) {
+    return rows.slice(1)
+      .filter((row) => row.length >= STRONG_HEADER.length && row[COL.workout].trim())
+      .map((row) => ({
+        key:         row[COL.workout].trim(),
+        name:        row[COL.name].trim(),
+        startTime:   _parseLocalDate(row[COL.date].trim()),
+        durationSec: parseInt(row[COL.duration], 10) || 0,
+        exercise:    row[COL.exercise].trim(),
+        order:       row[COL.order].trim(),
+        weight:      row[COL.weight],
+        reps:        row[COL.reps],
+        seconds:     row[COL.seconds],
+        distance:    row[COL.distance],
+        note:        row[COL.notes].trim(),
+        rest:        null,
+      }));
+  }
+
+  // Format 2026 (',')
+  if (firstLine.includes(',')) {
+    rows = _parseCsvRows(clean, ',');
+    if (rows.length > 0 && _headerIs(rows[0].map((h) => h.trim()), STRONG_HEADER_2026)) {
+      const C = COL_2026;
+      return rows.slice(1)
+        .filter((row) => row.length >= STRONG_HEADER_2026.length && row[C.date].trim())
+        .map((row) => ({
+          key:         `${row[C.date].trim()}|${row[C.name].trim()}`,
+          name:        row[C.name].trim(),
+          startTime:   _parseZonedDate(row[C.date].trim(), row[C.timezone]),
+          durationSec: parseInt(row[C.duration], 10) || 0,
+          exercise:    row[C.exercise].trim(),
+          order:       row[C.order].trim(),
+          weight:      row[C.weight],
+          reps:        row[C.reps],
+          seconds:     row[C.seconds],
+          distance:    row[C.distance],
+          note:        row[C.notes].trim(),
+          rest:        row[C.rest],
+        }));
+    }
+  }
+
+  throw new Error(t('strong.invalid'));
+}
+
+/** Set 'timer' (minuteur de repos) d'une séance importée. */
+function _timerSet(duration) {
+  return { type: 'timer', duration, completed: true, weight: 0, reps: 0, isPR: false };
+}
+
+/**
+ * Parse le contenu d'un export CSV Strong (ancien format ou format 2026).
  *
  * @param {string} text - Contenu du fichier (déjà décodé/réparé)
  * @returns {{
@@ -292,7 +408,8 @@ function _parseLocalDate(str) {
  *   }[],
  *   exerciseNames: { name: string, workoutCount: number }[],
  * }}
- * - workouts : groupés par « Workout # », ordre des lignes préservé. Les blocs
+ * - workouts : groupés par « Workout # » (ancien format) ou par date + nom
+ *   (format 2026), ordre des lignes préservé. Les blocs
  *   d'un même exercice (même nom réapparaissant plus loin dans la séance)
  *   sont fusionnés à la suite dans le même exercice.
  * - exerciseNames : noms distincts (trimés) dans l'ordre de première
@@ -300,40 +417,28 @@ function _parseLocalDate(str) {
  * @throws {Error} Si l'en-tête ne correspond pas à un export Strong
  */
 export function parseStrongCsv(text) {
-  const rows = _parseCsvRows(String(text ?? '').replace(/^\uFEFF/, ''));
+  const records = _readStrongRecords(text);
 
-  const header = rows.length > 0 ? rows[0].map((h) => h.trim()) : [];
-  const headerOk =
-    header.length === STRONG_HEADER.length &&
-    STRONG_HEADER.every((h, i) => header[i] === h);
-  if (!headerOk) {
-    throw new Error(t('strong.invalid'));
-  }
-
-  const workoutsByKey = new Map(); // Workout # → workout (+ index _byName)
+  const workoutsByKey = new Map(); // clé de séance → workout (+ index _byName)
   const namesOrder    = [];        // noms distincts, ordre de première apparition
-  const nameWorkouts  = new Map(); // nom → Set(Workout #)
+  const nameWorkouts  = new Map(); // nom → Set(clé de séance)
 
-  for (let r = 1; r < rows.length; r++) {
-    const row = rows[r];
-    if (row.length < STRONG_HEADER.length) continue; // ligne incomplète : ignorée
-
-    const key = row[COL.workout].trim();
-    if (!key) continue;
+  for (const rec of records) {
+    const key = rec.key;
 
     let workout = workoutsByKey.get(key);
     if (!workout) {
       workout = {
-        name:        row[COL.name].trim(),
-        startTime:   _parseLocalDate(row[COL.date].trim()),
-        durationSec: parseInt(row[COL.duration], 10) || 0,
+        name:        rec.name,
+        startTime:   rec.startTime,
+        durationSec: rec.durationSec,
         exercises:   [],
         _byName:     new Map(), // fusion des blocs d'un même exercice
       };
       workoutsByKey.set(key, workout);
     }
 
-    const exName = row[COL.exercise].trim();
+    const exName = rec.exercise;
     if (!exName) continue;
 
     let exercise = workout._byName.get(exName);
@@ -349,25 +454,19 @@ export function parseStrongCsv(text) {
     }
     nameWorkouts.get(exName).add(key);
 
-    const order   = row[COL.order].trim();
-    const seconds = Math.round(parseFloat(row[COL.seconds]) || 0);
+    const order   = rec.order;
+    const seconds = Math.round(parseFloat(rec.seconds) || 0);
 
-    // Minuteur de repos → set 'timer' inséré à sa place (ignoré si vide/0)
+    // Ancien format : minuteur de repos → set 'timer' à sa place (ignoré si vide/0)
     if (order === 'Rest Timer') {
-      if (seconds > 0) {
-        exercise.sets.push({
-          type: 'timer', duration: seconds,
-          completed: true, weight: 0, reps: 0, isPR: false,
-        });
-      }
+      if (seconds > 0) exercise.sets.push(_timerSet(seconds));
       continue;
     }
 
-    // Note d'exercice → concaténée à la note (' — ' si plusieurs)
+    // Ancien format : note d'exercice → concaténée à la note (' — ' si plusieurs)
     if (order === 'Note') {
-      const note = row[COL.notes].trim();
-      if (note) {
-        exercise.note = exercise.note ? `${exercise.note} — ${note}` : note;
+      if (rec.note) {
+        exercise.note = exercise.note ? `${exercise.note} — ${rec.note}` : rec.note;
       }
       continue;
     }
@@ -380,17 +479,30 @@ export function parseStrongCsv(text) {
     else if (order === 'W')    type = 'warmup';
     if (!type) continue; // valeur inconnue : ignorée (défensif)
 
+    // Format 2026 : la note d'exercice est répétée sur chaque série,
+    // elle n'est reprise qu'une fois.
+    if (rec.rest !== null && rec.note && !exercise.note.split(' — ').includes(rec.note)) {
+      exercise.note = exercise.note ? `${exercise.note} — ${rec.note}` : rec.note;
+    }
+
     const set = {
       type,
-      weight:    parseFloat(row[COL.weight]) || 0,
-      reps:      parseInt(row[COL.reps], 10) || 0,
+      weight:    parseFloat(rec.weight) || 0,
+      reps:      parseInt(rec.reps, 10) || 0,
       completed: true,
       isPR:      false,
     };
     // Exercice à durée (type Plank) : Seconds sans reps → duration
     if (seconds > 0 && set.reps <= 0) set.duration = seconds;
+    // Distance en mètres → kilomètres (champ 'distance' des exercices cardio)
+    const meters = parseFloat(rec.distance) || 0;
+    if (meters > 0) set.distance = Math.round(meters) / 1000;
 
     exercise.sets.push(set);
+
+    // Format 2026 : repos programmé après la série → set 'timer' à la suite
+    const rest = Math.round(parseFloat(rec.rest) || 0);
+    if (rest > 0) exercise.sets.push(_timerSet(rest));
   }
 
   const workouts = [...workoutsByKey.values()];
