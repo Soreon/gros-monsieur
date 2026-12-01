@@ -788,6 +788,20 @@
   color: var(--danger);
 }
 
+/* ── Couleur propre à chaque série à durée ──
+   --set-t (et son fond pâle) prend la couleur du type sur tout élément
+   marqué de ce type : bouton de série, pastille du menu, réglage des durées,
+   fiche d'exercice, éditeur de l'historique. */
+.type-positive,  .ex-set__type--positive,  .hist-edit-set__type--positive  { --set-t: var(--set-p); }
+.type-negative,  .ex-set__type--negative,  .hist-edit-set__type--negative  { --set-t: var(--set-n); }
+.type-isometric, .ex-set__type--isometric, .hist-edit-set__type--isometric { --set-t: var(--set-i); }
+.type-tempo,     .ex-set__type--tempo,     .hist-edit-set__type--tempo     { --set-t: var(--set-m); }
+:is(.type-positive, .type-negative, .type-isometric, .type-tempo,
+    [class*="__type--positive"], [class*="__type--negative"],
+    [class*="__type--isometric"], [class*="__type--tempo"]) {
+  --set-t-soft: color-mix(in oklch, var(--set-t) 16%, transparent);
+}
+
 /* ── Réglage des durées d'une série (openTempoEditor, même fichier) ──
    Une ligne par phase : libellé, −, valeur, s, +. Gros boutons : on règle
    entre deux séries, les mains pas toujours sèches. */

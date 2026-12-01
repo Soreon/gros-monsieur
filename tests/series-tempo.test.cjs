@@ -72,6 +72,11 @@ module.exports = [
       assert.deepStrictEqual(
         (await page.locator('.set-type-menu [data-menu="type"] .session-type-popup__abbr').allInnerTexts()).map((s) => s.trim()),
         ['2', 'W', 'D', 'F', 'P', 'N', 'I', 'M']);
+      // Une couleur par type : les sept pastilles colorées sont toutes différentes
+      const colors = await page.locator('.set-type-menu [data-menu="type"]:not([data-type="normal"]) .session-type-popup__abbr')
+        .evaluateAll((els) => els.map((el) => getComputedStyle(el).color));
+      assert.strictEqual(new Set(colors).size, 7, colors.join(' | '));
+      await shot(h, 'series-tempo-menu');
       await page.locator('.set-type-menu [data-type="negative"]').tap();
 
       // Négative : le réglage s'ouvre aussitôt, 5 s par défaut, au-dessus de la feuille

@@ -48,11 +48,18 @@
   --gold-soft: color-mix(in oklch, var(--gold) 16%, transparent);
 
   /* Types de série — toujours accompagnés de leur lettre (W/D/F ; P/N/I/M
-     pour les séries à exécution contrôlée, qui partagent --set-t) */
+     pour les séries à exécution contrôlée). --set-t est la couleur de la
+     série à durée en cours : chaque classe .type-* la redéfinit
+     (components.css). Teintes choisies loin de W/D/F, de l'accent (205)
+     et de l'or des records (88). */
   --set-w: oklch(0.80 0.14 60);
   --set-d: oklch(0.76 0.13 295);
   --set-f: oklch(0.72 0.18 25);
-  --set-t: oklch(0.78 0.12 245);
+  --set-p: oklch(0.80 0.17 135);
+  --set-n: oklch(0.74 0.13 255);
+  --set-i: oklch(0.76 0.15 340);
+  --set-m: oklch(0.80 0.12 175);
+  --set-t: var(--set-n);
   --set-t-soft: color-mix(in oklch, var(--set-t) 16%, transparent);
 
   --danger:    oklch(0.72 0.18 25);
@@ -198,7 +205,11 @@
   --set-w: oklch(0.55 0.15 50);
   --set-d: oklch(0.50 0.16 295);
   --set-f: oklch(0.53 0.19 25);
-  --set-t: oklch(0.50 0.14 250);
+  --set-p: oklch(0.50 0.15 140);
+  --set-n: oklch(0.50 0.15 255);
+  --set-i: oklch(0.52 0.18 345);
+  --set-m: oklch(0.50 0.10 185);
+  --set-t: var(--set-n);
   --set-t-soft: color-mix(in oklch, var(--set-t) 14%, transparent);
   --danger: oklch(0.53 0.19 25);
   --warn-soft: color-mix(in oklch, oklch(0.80 0.14 60) 22%, transparent);

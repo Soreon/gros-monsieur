@@ -271,7 +271,7 @@ export function openTempoEditor(anchor, { type, tempo, onChange }) {
   const min = phases.length === 1 ? 1 : 0;
 
   return _openPopover(anchor, {
-    className: 'tempo-editor',
+    className: `tempo-editor type-${type}`,
     role: 'group',
     label: t('tempo.title'),
     html: `
