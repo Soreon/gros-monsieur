@@ -1,4 +1,4 @@
-import { t, tn } from '../i18n.js';
+import { t, tn, getLocale } from '../i18n.js';
 import {
   uid,
   formatDuration,
@@ -177,6 +177,11 @@ export default class SessionOverlay {
     // persistent element means handlers always work without re-attaching.
     this._overlay.addEventListener('input',       e => this._onOverlayInput(e));
     this._overlay.addEventListener('focusout',    e => this._onOverlayFocusOut(e));
+    this._overlay.addEventListener('focusin',     e => this._onOverlayFocusIn(e));
+    // Appui long sur le nom d'un exercice : pas de menu contextuel du système
+    this._overlay.addEventListener('contextmenu', e => {
+      if (e.target.closest?.('.session-exercise__name')) e.preventDefault();
+    });
     this._overlay.addEventListener('click',       e => this._onOverlayClick(e));
     this._overlay.addEventListener('touchstart',  e => this._onTouchStart(e),  { passive: true });
     this._overlay.addEventListener('touchmove',   e => this._onTouchMove(e),   { passive: false });
@@ -1257,14 +1262,21 @@ export default class SessionOverlay {
     const inputsHtml = setColumns(category).map((col) => {
       const ghostText = ghost[col.field] > 0 ? this._ghostText(col.field, ghost[col.field]) : '';
       const common = `class="session-set-row__input"
-            value="${escapeHtml(formatFieldValue(col.field, set[col.field]))}"
+            value="${escapeHtml(this._fieldText(col.field, set[col.field]))}"
             placeholder="${escapeHtml(ghostText || '—')}"
             aria-label="${escapeHtml(col.aria(number))}"
             data-field="${col.field}" data-ex-idx="${exIdx}" data-si="${si}"${lockAttr}`;
       // Durée : champ texte « mm:ss », les chiffres tapés se rangent par la droite
-      return col.kind === 'duration'
-        ? `<input type="text" inputmode="numeric" autocomplete="off" maxlength="9" ${common}>`
-        : `<input type="number" min="0" step="${col.step}" inputmode="${col.inputmode}" ${common}>`;
+      // Champs texte (et non type="number") : le séparateur décimal affiché est
+      // celui de la langue de l'appli, sans mélange virgule / point d'un rendu
+      // à l'autre, et les répétitions n'acceptent que des chiffres.
+      if (col.kind === 'duration') {
+        return `<input type="text" inputmode="numeric" autocomplete="off" maxlength="9" enterkeyhint="next" ${common}>`;
+      }
+      if (col.kind === 'integer') {
+        return `<input type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="4" enterkeyhint="next" ${common}>`;
+      }
+      return `<input type="text" inputmode="decimal" autocomplete="off" maxlength="8" enterkeyhint="next" ${common}>`;
     }).join('');
 
     return `
@@ -1330,6 +1342,12 @@ export default class SessionOverlay {
         // Les chiffres tapés se rangent par la droite : 2, 5, 3 → 2:53
         const shown = typingClock(e.target.value);
         if (e.target.value !== shown) e.target.value = shown;
+      } else {
+        // Répétitions : chiffres seuls ; poids / distance : un seul séparateur
+        const clean = field === 'reps'
+          ? e.target.value.replace(/\D/g, '')
+          : e.target.value.replace(/[^0-9.,]/g, '').replace(/([.,].*)[.,]/g, '$1');
+        if (clean !== e.target.value) e.target.value = clean;
       }
       const val = parseFieldValue(field, e.target.value);
       if (val > 0 || field === 'weight' || field === 'reps') set[field] = val;
@@ -1358,6 +1376,38 @@ export default class SessionOverlay {
   }
 
   /** Sortie d'un champ de durée : « 0:90 » tapé devient « 1:30 ». */
+  /** Champ de série suivant dans le même exercice (ou null). */
+  _nextSetInput(input) {
+    const block = input.closest('.session-sets');
+    if (!block) return null;
+    const all = [...block.querySelectorAll('.session-set-row__input:not([disabled])')];
+    return all[all.indexOf(input) + 1] ?? null;
+  }
+
+  /**
+   * Au focus d'un champ de série : le dernier champ de l'exercice annonce
+   * « OK » au clavier (sinon « Suivant » sautait sur la note de l'exercice
+   * suivant), et un champ déjà rempli est sélectionné pour être remplacé.
+   */
+  _onOverlayFocusIn(e) {
+    const input = e.target;
+    if (!input.classList?.contains('session-set-row__input')) return;
+    input.enterKeyHint = this._nextSetInput(input) ? 'next' : 'done';
+    if (input.value) {
+      requestAnimationFrame(() => {
+        if (document.activeElement === input) { try { input.select(); } catch { /* sans effet */ } }
+      });
+    }
+  }
+
+  /** Valeur d'un champ en texte, séparateur décimal de la langue active. */
+  _fieldText(field, value) {
+    const text = formatFieldValue(field, value);
+    if (field === 'duration' || !text.includes('.')) return text;
+    const sep = (1.5).toLocaleString(getLocale()).charAt(1) || '.';
+    return text.replace('.', sep);
+  }
+
   _onOverlayFocusOut(e) {
     const input = e.target;
     if (!this._session || input?.dataset?.field !== 'duration') return;
@@ -1370,6 +1420,13 @@ export default class SessionOverlay {
   /** Entrée dans les champs de la fenêtre du minuteur = « Démarrer ». */
   _onOverlayKeydown(e) {
     if (e.key !== 'Enter') return;
+    if (e.target.classList?.contains('session-set-row__input')) {
+      e.preventDefault();
+      const next = this._nextSetInput(e.target);
+      if (next) next.focus();
+      else e.target.blur();
+      return;
+    }
     if (!e.target.closest?.('[data-role="timer-custom-form"]')) return;
     if (e.target.tagName !== 'INPUT' || e.target.type === 'checkbox') return;
     e.preventDefault();
@@ -2912,18 +2969,57 @@ export default class SessionOverlay {
   _nativeSchedule(id, endsAt) {
     const ln = this._nativeNotifs();
     if (!ln || !(endsAt > Date.now())) return;
-    ln.cancel({ notifications: [{ id }] })
-      .catch(() => {})
-      .then(() => ln.schedule({
-        notifications: [{
-          id,
-          title: t('session.rest_done_title'),
-          body: t('session.rest_done_body'),
-          schedule: { at: new Date(endsAt), allowWhileIdle: true },
-        }],
-      }))
+    // On attend la réponse à la demande de permission (sinon le tout premier
+    // minuteur était programmé avant l'accord et rejeté en silence), puis on
+    // ne demande une alarme exacte que si Android l'autorise déjà : sinon le
+    // plugin ouvre l'écran système « Alarmes et rappels » à chaque minuteur,
+    // et depuis l'arrière-plan cette ouverture est bloquée et plus rien n'est
+    // programmé. L'APK déclare USE_EXACT_ALARM (accordée d'office aux applis
+    // de minuteur) : l'alarme exacte est le cas normal.
+    this._ensureNotifyPermission()
+      .then((exact) => ln.cancel({ notifications: [{ id }] })
+        .catch(() => {})
+        .then(() => {
+          // Échéance passée ou minuteur arrêté pendant l'attente : rien à faire
+          if (!(endsAt > Date.now()) || !this._nativeTimerActive(id, endsAt)) return;
+          return ln.schedule({
+            notifications: [{
+              id,
+              title: t('session.rest_done_title'),
+              body: t('session.rest_done_body'),
+              schedule: { at: new Date(endsAt), allowWhileIdle: true },
+              isExactNotification: exact,
+            }],
+          });
+        }))
       .catch(() => { /* permission refusée : bip/vibration restent */ });
     this._nativeChronoShow(id, endsAt);
+  }
+
+  /** Le minuteur `id` vise-t-il toujours l'échéance `endsAt` ? */
+  _nativeTimerActive(id, endsAt) {
+    return id === NATIVE_NOTIF_REST
+      ? this._restEndsAt === endsAt
+      : this._globalEndsAt === endsAt;
+  }
+
+  /**
+   * Demande (une seule fois) la permission de notifier puis vérifie
+   * l'autorisation d'alarme exacte. Résout `true` si une alarme exacte peut
+   * être programmée sans ouvrir les réglages système.
+   * @returns {Promise<boolean>}
+   */
+  _ensureNotifyPermission() {
+    const ln = this._nativeNotifs();
+    if (!ln) return Promise.resolve(false);
+    if (!this._notifyPermissionPromise) {
+      this._notifyPermissionPromise = ln.requestPermissions()
+        .catch(() => null)
+        .then(() => ln.checkExactNotificationSetting?.())
+        .then((res) => res?.exact_alarm === 'granted')
+        .catch(() => false);
+    }
+    return this._notifyPermissionPromise;
   }
 
   /** Annule une notification système programmée (skip, stop, annulation). */
@@ -3010,9 +3106,8 @@ export default class SessionOverlay {
 
   /** Demande la permission de notifier au premier lancement d'un minuteur. */
   _requestNotifyPermission() {
-    const ln = this._nativeNotifs();
-    if (ln) {
-      ln.requestPermissions().catch(() => {});
+    if (this._nativeNotifs()) {
+      this._ensureNotifyPermission();
       return;
     }
     if ('Notification' in window && Notification.permission === 'default') {
@@ -3455,7 +3550,9 @@ export default class SessionOverlay {
     const base = this._restInterval ? this._restEndsAt : Date.now();
     this._restEndsAt    = Math.max(Date.now() + 1000, base + seconds * 1000);
     this._restRemaining = Math.max(1, Math.ceil((this._restEndsAt - Date.now()) / 1000));
-    this._restTotal     = Math.max(this._restTotal, this._restRemaining);
+    // La durée totale suit l'ajout : le temps écoulé reste le même, la barre
+    // de progression (écran et notification) ne recule pas.
+    this._restTotal     = Math.max(this._restTotal + seconds, this._restRemaining);
     if (!this._restInterval) {
       const el = document.getElementById('session-rest-timer');
       if (el) el.classList.remove('session-rest-bar--done');
@@ -3506,7 +3603,7 @@ export default class SessionOverlay {
       : Date.now() + this._globalRemaining * 1000;
     this._globalEndsAt    = Math.max(Date.now() + 1000, base + delta * 1000);
     this._globalRemaining = Math.max(1, Math.ceil((this._globalEndsAt - Date.now()) / 1000));
-    this._globalTotal     = Math.max(this._globalTotal, this._globalRemaining);
+    this._globalTotal     = Math.max(this._globalTotal + delta, this._globalRemaining);
     if (!this._globalInterval) {
       document.getElementById('session-timer-modal')?.classList.remove('timer-modal--done');
       this._globalInterval = setInterval(() => this._tickGlobalTimer(), 1000);

@@ -271,6 +271,11 @@
 /* Exercise name — truncated to one line */
 .session-exercise__name {
   flex: 1;
+  /* Appui long = réordonner : sans ceci la WebView ouvre la sélection de
+     texte / le menu contextuel et annule le geste (touchcancel). */
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
   font-size: var(--text-base);
   font-weight: var(--fw-semi);
   color: var(--text);
@@ -2088,4 +2093,10 @@
 
 .session-summary__routine-btn:disabled {
   opacity: 0.5;
+}
+
+/* Messages éphémères pendant une séance agrandie : sous l'en-tête, pour ne
+   pas recouvrir le chrono ni le bouton TERMINER. */
+body:has(.session-overlay.visible) .toast-container {
+  top: calc(56px + var(--safe-top) + var(--space-2));
 }

@@ -56,4 +56,12 @@
     <!-- « Live Updates » Android 16+ : sans cette déclaration, la demande de
          promotion est ignorée et la pastille de barre d'état n'apparaît pas. -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- Alerte de fin de minuteur à l'heure exacte, écran éteint compris.
+         USE_EXACT_ALARM est accordée d'office (Android 13+) aux applis dont
+         le minuteur est une fonction centrale : sans elle, le plugin de
+         notifications ouvrait l'écran « Alarmes et rappels » à chaque
+         minuteur, et l'alerte arrivait avec ~40 s de retard. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- navigator.vibrate() (validation d'une série, fin de minuteur) -->
+    <uses-permission android:name="android.permission.VIBRATE" />
 </manifest>

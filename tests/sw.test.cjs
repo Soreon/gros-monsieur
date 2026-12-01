@@ -183,6 +183,9 @@ module.exports = [
       assert.strictEqual((await page.locator(BANNER + ' [data-action="sw-update-reload"]').innerText()).trim(), 'Recharger');
 
       // Le bandeau ne recouvre pas la barre de navigation et tient dans l'écran.
+      // Mesure après la fin de son animation d'entrée (sinon le test échouait de
+      // temps en temps, bandeau encore en train de glisser depuis le bas).
+      await page.waitForFunction((sel) => document.querySelector(sel).getAnimations().length === 0, BANNER);
       const box = await page.locator(BANNER).boundingBox();
       const nav = await page.locator('#bottom-nav').boundingBox();
       assert.ok(box.y + box.height <= nav.y, 'bandeau au-dessus de la navigation');

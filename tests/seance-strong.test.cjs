@@ -568,7 +568,7 @@ module.exports = [
 
       // Toucher « précédent » recopie les valeurs dans la ligne
       await rows(page).nth(2).locator('[data-action="copy-prev"]').click();
-      assert.deepStrictEqual(await values(2), ['62.5', '6']);
+      assert.deepStrictEqual(await values(2), ['62,5', '6']);
       assert.deepStrictEqual((await getDraft(page)).exercises[0].sets[2], { type: 'normal', weight: 62.5, reps: 6, completed: false, isPR: false });
 
       // Série ajoutée au-delà de la dernière fois : elle propose les valeurs de la série d'au-dessus
@@ -577,7 +577,7 @@ module.exports = [
       assert.deepStrictEqual(await placeholders(3), ['62,5', '6']);
       assert.deepStrictEqual(await prevTexts(page), ['40kg×10', '60kg×8', '62,5kg×6', '—']);
       await checkSet(page, 0, 3);
-      assert.deepStrictEqual(await values(3), ['62.5', '6']);
+      assert.deepStrictEqual(await values(3), ['62,5', '6']);
 
       // Brouillon repris : les valeurs en gris reviennent
       await page.reload();
@@ -585,7 +585,7 @@ module.exports = [
       await page.click('#session-bar');
       await page.waitForSelector('#session-overlay.visible');
       await rows(page).nth(2).locator('[data-action="show-type-picker"]').waitFor();
-      assert.deepStrictEqual(await values(2), ['62.5', '6']);
+      assert.deepStrictEqual(await values(2), ['62,5', '6']);
       assert.deepStrictEqual(await prevTexts(page), ['40kg×10', '60kg×8', '62,5kg×6', '—']);
 
       // Exercice sans historique : une série vide, sans valeur proposée
