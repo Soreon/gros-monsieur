@@ -37,6 +37,7 @@ import {
 import { getState } from '../store.js';
 import { navigate, getCurrentRoute } from '../router.js';
 import { openPageLayer, afterBackSettled } from '../back.js';
+import { animateViewIn } from '../utils/view-anim.js';
 import { showToast } from '../components/toast.js';
 import { confirmDialog } from '../components/dialog.js';
 import { openSetTypeMenu, openTempoEditor, openRpePicker } from '../components/set-type-menu.js';
@@ -455,6 +456,7 @@ export default class HistoriquePage {
     this._rootDetail      = false;
     this._renderList();
     this.container.scrollTop = this._listScroll;
+    animateViewIn(this.container, 'back');
   }
 
   _renderList() {
@@ -1076,6 +1078,7 @@ export default class HistoriquePage {
     this._rootDetail      = root;
     this._renderDetail();
     this.container.scrollTop = 0;
+    animateViewIn(this.container, 'forward');
     // « Retour » (bouton à l'écran ou bouton matériel) → liste
     this._detailLayer = root ? null : openPageLayer(() => this._showList());
   }
@@ -1496,6 +1499,7 @@ export default class HistoriquePage {
     this._view         = 'edit';
     this._renderEditor();
     this.container.scrollTop = 0;
+    animateViewIn(this.container, 'forward');
 
     this._editLayer = openPageLayer(() => this._onEditorLayerClosed());
     this._setNavGuard(true);
@@ -1582,6 +1586,7 @@ export default class HistoriquePage {
 
     this._renderDetail();
     this.container.scrollTop = this._detailScroll;
+    animateViewIn(this.container, 'back');
   }
 
   /** Ferme détail et éditeur sans passer par leurs fermetures (séance disparue). */

@@ -46,6 +46,7 @@ import { showToast } from '../components/toast.js';
 import { alertDialog, confirmDialog } from '../components/dialog.js';
 import { openExercisePicker } from '../components/exercise-picker.js';
 import { openPageLayer } from '../back.js';
+import { animateViewIn } from '../utils/view-anim.js';
 import { navigate } from '../router.js';
 
 // =============================================================================
@@ -485,6 +486,7 @@ export default class ProfilPage {
     this._settingsEditingProfile = false;
     this._renderSettings();
     this.container.scrollTop = 0;
+    animateViewIn(this.container, 'forward');
 
     // Sous-vue : « retour » (bouton à l'écran, bouton matériel, navigateur)
     // ramène au tableau de bord au lieu de changer d'onglet.
@@ -493,6 +495,7 @@ export default class ProfilPage {
       this._view = 'dashboard';
       this._renderDashboard();
       this.container.scrollTop = this._dashboardScroll;
+      animateViewIn(this.container, 'back');
     });
   }
 

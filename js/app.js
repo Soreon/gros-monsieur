@@ -19,6 +19,7 @@ import { initRouter } from './router.js';
 import { BottomNav } from './components/bottom-nav.js';
 import { initDB, dbGetProfile } from './db.js';
 import { initInstallPrompt } from './install.js';
+import { captureSharedText } from './utils/shared-text.js';
 import { escapeHtml } from './utils/helpers.js';
 import SessionOverlay from './pages/session.js';
 
@@ -60,6 +61,10 @@ async function init() {
   const navEl = document.getElementById('bottom-nav');
   const nav = new BottomNav(navEl);
   nav.render();
+
+  // 4b. Partage vers l'appli (Android) : le texte reçu est mis de côté et
+  // l'adresse pointe sur l'onglet Entraînement, avant que le routeur ne lise le hash.
+  captureSharedText();
 
   // 5. Routeur
   initRouter();

@@ -22,13 +22,17 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const www  = join(root, 'www');
 
 const FA_DIR = join('assets', 'fontawesome') + sep;
+const SHOTS_DIR = join('assets', 'screenshots');
 
 /**
  * Filtre de copie : dans assets/fontawesome/, ne garde que les fichiers du
- * sous-ensemble (fa-subset.min.css, *.subset.woff2). Tout le reste passe.
+ * sous-ensemble (fa-subset.min.css, *.subset.woff2). Les captures de la fiche
+ * d'installation du site (assets/screenshots/) ne servent pas dans l'APK.
+ * Tout le reste passe.
  */
 function keep(src) {
   const rel = relative(root, src);
+  if (rel === SHOTS_DIR || rel.startsWith(SHOTS_DIR + sep)) return false;
   if (!rel.startsWith(FA_DIR) || statSync(src).isDirectory()) return true;
   return basename(src).includes('subset');
 }

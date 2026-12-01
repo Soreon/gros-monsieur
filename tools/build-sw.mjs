@@ -98,14 +98,21 @@ function collect() {
     addRef('index.html', m[1]);
   }
 
-  // manifest.json : icônes de l'appli, des raccourcis, captures
+  // manifest.json : icônes de l'appli et des raccourcis
   const manifest = JSON.parse(read('manifest.json'));
   const images = [
     ...(manifest.icons ?? []),
-    ...(manifest.screenshots ?? []),
     ...(manifest.shortcuts ?? []).flatMap((s) => s.icons ?? []),
   ];
   for (const img of images) if (img.src) addRef('manifest.json', img.src);
+
+  // Captures du manifeste : Chrome les télécharge à l'installation (en ligne) et
+  // elles ne servent jamais hors ligne, donc pas de pré-cache (plusieurs PNG de
+  // ~100 Ko pour rien). Un fichier annoncé mais absent reste une erreur.
+  for (const shot of manifest.screenshots ?? []) {
+    const rel = resolveRef('manifest.json', shot.src ?? '');
+    if (rel && !isFile(rel)) missing.push(`${rel} (référencé par manifest.json)`);
+  }
 
   // Feuilles de style de l'appli (celles ajoutées par référence sont déjà analysées)
   for (const rel of [...files]) if (rel.startsWith('css/') && rel.endsWith('.css')) scanCss(rel);

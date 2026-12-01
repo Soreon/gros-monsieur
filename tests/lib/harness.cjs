@@ -120,6 +120,8 @@ function launchBrowser() {
  * @param {boolean} [opts.serviceWorker=false] - laisser le SW s'enregistrer
  *   (voir aussi h.serve, h.hits et h.setServerDown pour simuler une publication
  *   ou une panne réseau)
+ * @param {'reduce'|'no-preference'} [opts.reducedMotion='reduce'] - réglage
+ *   système « réduire les animations » (coupe aussi celles de l'appli)
  * @param {string}  [opts.locale='fr-FR']
  * @param {boolean} [opts.keepTextTransform=false] - garder la mise en
  *   capitales du CSS (neutralisée par défaut, voir plus bas)
@@ -134,6 +136,10 @@ async function openApp(browser, baseUrl, opts = {}) {
     locale: opts.locale || 'fr-FR',
     timezoneId: opts.timezoneId || 'Europe/Paris',
     serviceWorkers: opts.serviceWorker ? 'allow' : 'block',
+    // Animations coupées par défaut (« réduire les animations ») : les tests
+    // n'attendent pas la fin d'un glissement. Un test des animations passe
+    // `reducedMotion: 'no-preference'`.
+    reducedMotion: opts.reducedMotion || 'reduce',
   });
   // La mise en capitales (text-transform) est un choix de style : innerText
   // la reflète, ce qui ferait dépendre les assertions de texte de la

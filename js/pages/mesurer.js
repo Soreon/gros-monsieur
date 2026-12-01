@@ -34,6 +34,7 @@ import {
   dbDelete,
 } from '../db.js';
 import { openPageLayer } from '../back.js';
+import { animateViewIn } from '../utils/view-anim.js';
 import { openModal, closeModal } from '../components/modal.js';
 import { confirmDialog } from '../components/dialog.js';
 import { showToast } from '../components/toast.js';
@@ -286,6 +287,7 @@ export default class MesurerPage {
     this._view         = 'history';
     this._renderHistory();
     this.container.scrollTop = 0;
+    animateViewIn(this.container, 'forward');
     // « Retour » (bouton à l'écran ou bouton matériel) → grille
     this._historyLayer = openPageLayer(() => this._showTabs());
   }
@@ -298,6 +300,7 @@ export default class MesurerPage {
     this._historyLayer = null;
     this._renderTabs();
     this.container.scrollTop = this._tabsScroll;
+    animateViewIn(this.container, 'back');
     // Le focus revient sur la carte d'où l'on venait (clavier)
     this.container.querySelector(`[data-open-type="${typeKey}"]`)?.focus({ preventScroll: true });
   }

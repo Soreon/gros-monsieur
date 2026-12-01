@@ -1,7 +1,7 @@
 {
   "name": "Gros Monsieur",
   "short_name": "GM",
-  "description": "Suivi d'entraînement fitness et musculation",
+  "description": "Carnet d'entraînement de musculation : routines, séances avec minuteur de repos, historique, records et mesures. Fonctionne hors ligne ; vos données restent sur votre téléphone.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -42,13 +42,72 @@
       "purpose": "any"
     }
   ],
-  "screenshots": [],
+  "screenshots": [
+    {
+      "src": "./assets/screenshots/entrainement.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Vos routines, prêtes à démarrer"
+    },
+    {
+      "src": "./assets/screenshots/seance.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Une séance en cours, avec minuteur de repos"
+    },
+    {
+      "src": "./assets/screenshots/historique.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "L'historique de vos séances et de vos records"
+    },
+    {
+      "src": "./assets/screenshots/profil.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Un tableau de bord à votre mesure"
+    },
+    {
+      "src": "./assets/screenshots/exercice.png",
+      "sizes": "780x1688",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "La progression de chaque exercice en courbes"
+    }
+  ],
+  "share_target": {
+    "action": "./",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  },
   "shortcuts": [
     {
       "name": "Nouvel entraînement",
       "short_name": "Entraîner",
       "url": "./#entrainement",
-      "icons": [{ "src": "./assets/icons/icon.svg", "sizes": "any" }]
+      "icons": [{ "src": "./assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Historique des séances",
+      "short_name": "Historique",
+      "url": "./#historique",
+      "icons": [{ "src": "./assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Ajouter une mesure",
+      "short_name": "Mesurer",
+      "url": "./#mesurer",
+      "icons": [{ "src": "./assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Catalogue d'exercices",
+      "short_name": "Exercices",
+      "url": "./#exercices",
+      "icons": [{ "src": "./assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
     }
   ]
 }

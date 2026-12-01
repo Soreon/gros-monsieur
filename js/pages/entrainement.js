@@ -57,6 +57,8 @@ import { openExercisePicker } from '../components/exercise-picker.js';
 import { openSetTypeMenu, openTempoEditor } from '../components/set-type-menu.js';
 import { openPageLayer } from '../back.js';
 import { navigate } from '../router.js';
+import { takeSharedText } from '../utils/shared-text.js';
+import { animateViewIn } from '../utils/view-anim.js';
 import { getState, subscribe, unsubscribe } from '../store.js';
 import { EXAMPLE_ROUTINES, exampleExercises } from '../data/routines-exemples.js';
 import {
@@ -371,6 +373,10 @@ export default class EntrainementPage {
     this._page = this.container.querySelector('#wk-page');
     this._renderList();
     this._bindGlobalListeners();
+
+    // Routine reçue par « Partager vers Gros Monsieur » : s'ouvre dans l'import
+    const shared = takeSharedText();
+    if (shared) this._importRoutine(shared);
   }
 
   destroy() {
@@ -929,6 +935,7 @@ export default class EntrainementPage {
     this._archivesLayer = openPageLayer(() => this._showList());
     this._renderArchives();
     this.container.scrollTop = 0;
+    animateViewIn(this._page, 'forward');
   }
 
   // -------------------------------------------------------------------------
@@ -1973,8 +1980,12 @@ export default class EntrainementPage {
     }
   }
 
-  /** Crée une routine à partir d'un texte de partage collé par l'utilisateur. */
-  async _importRoutine() {
+  /**
+   * Crée une routine à partir d'un texte de partage collé par l'utilisateur.
+   * @param {string} [prefill] - texte déjà dans le champ (reçu par « Partager
+   *   vers Gros Monsieur ») ; l'utilisateur le relit et valide
+   */
+  async _importRoutine(prefill = '') {
     // Exercices du catalogue par nom, sans accents ni casse ; à nom égal, un
     // exercice actif l'emporte sur un archivé.
     const byName = new Map();
@@ -1998,6 +2009,7 @@ export default class EntrainementPage {
     const text = await this._promptText({
       title: t('workout.import_routine'),
       message: t('workout.import_hint'),
+      value: prefill,
       placeholder: t('workout.import_ph'),
       label: t('workout.import_label'),
       confirmLabel: t('action.import'),
@@ -2058,6 +2070,7 @@ export default class EntrainementPage {
     this._archivesLayer = null;
     this._renderList();
     this.container.scrollTop = this._listScroll;
+    animateViewIn(this._page, 'back');
   }
 
   _showDetail(routine) {
@@ -2068,6 +2081,7 @@ export default class EntrainementPage {
     this._detailLayer = openPageLayer(() => this._showList());
     this._renderDetail(routine);
     this.container.scrollTop = 0;
+    animateViewIn(this._page, 'forward');
   }
 
   /**
@@ -2088,6 +2102,7 @@ export default class EntrainementPage {
     this._editLayer = openPageLayer(() => this._onEditBack());
     this._renderEdit();
     this.container.scrollTop = 0;
+    animateViewIn(this._page, 'forward');
   }
 
   /** Ce qui compte comme « contenu » de la routine en cours d'édition. */
@@ -2145,6 +2160,7 @@ export default class EntrainementPage {
         this._selectedRoutine = routine;
         this._renderDetail(routine);
         this.container.scrollTop = 0;
+        animateViewIn(this._page, 'back');
         return;
       }
     }

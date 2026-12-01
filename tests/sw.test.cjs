@@ -142,6 +142,14 @@ module.exports = [
       await page.waitForSelector('#page-container .page');
       assert.strictEqual(await page.locator('.bottom-nav__item.active').getAttribute('data-route'), 'mesurer');
 
+      // « Partager vers Gros Monsieur » hors ligne : l'adresse porte le texte
+      // (?text=…), le worker sert quand même la page, l'import s'ouvre prérempli
+      await page.goto(h.url + '?title=Push&text=' + encodeURIComponent('Push\n\n1. Bench Press (Barre)\n   - 60 kg × 8'));
+      await page.waitForSelector('#modal-overlay textarea#wk-prompt-input');
+      assert.match(await page.inputValue('#wk-prompt-input'), /^Push\n\n1\. Bench Press/);
+      assert.strictEqual(await page.locator('.bottom-nav__item.active').getAttribute('data-route'), 'entrainement');
+      await page.click('#modal-overlay [data-prompt="cancel"]');
+
       assert.deepStrictEqual(h.errors, [], 'aucune erreur hors ligne');
 
       // Fichier hors cache et hors ligne : échec franc (erreur réseau), pas

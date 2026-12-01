@@ -70,7 +70,11 @@ h1, h2, h3, h4, h5, h6 {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* Transitions coupées net, pas raccourcies : une transition de 0,01 ms laisse
+       un élément « visibility: hidden » au premier calcul de style, et un
+       focus() appelé juste après l'avoir affiché (barre de recherche) échoue —
+       le clavier ne s'ouvrait pas. Aucun script n'attend de fin de transition. */
+    transition: none !important;
   }
 
   html {
