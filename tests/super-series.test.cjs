@@ -94,6 +94,10 @@ module.exports = [
       // Séries non cochées retirées sans question : la fin de séance n'a qu'une confirmation
       await page.evaluate(async () => (await import('./js/db.js'))
         .dbUpdateProfile((p) => { p.settings.manageIncompleteSets = 'delete'; }));
+      // Repos réglé sur le banc et le rowing (sans durée, aucun repos ne se lance)
+      for (const id of [BENCH, ROW]) {
+        await h.dbCall('dbPutExercise', { ...(await h.dbCall('dbGet', 'exercises', id)), rest: { work: 90 } });
+      }
       await startSession(h, { routineId });
 
       // Banc + rowing en super-série : le rowing vient se placer sous le banc

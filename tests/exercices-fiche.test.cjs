@@ -412,20 +412,21 @@ module.exports = [
       const noteBox = await minSize(page, '#ex-fiche-note');
       assert.ok(noteBox.height >= 44, JSON.stringify(noteBox));
 
-      // Repos : trois durées, chacune avec « Par défaut » et « Aucun »
+      // Repos : trois durées, « Aucun » tant que rien n'est réglé (pas de repos implicite)
       const restValue = (kind) => page.locator(`#ex-rest-value-${kind}`).innerText();
       assert.deepStrictEqual(
         [await restValue('work'), await restValue('warmup'), await restValue('drop')],
-        ['Par défaut', 'Par défaut', 'Par défaut']
+        ['Aucun', 'Aucun', 'Aucun']
       );
+      assert.match(await page.locator('#ex-fiche-rest').innerText(), /aucun repos ne se lance/);
       await page.click('[data-action="fiche-rest"][data-kind="work"]');
       await page.waitForSelector('#modal-overlay .picker-option');
       assert.match(await page.locator('#ex-picker-title').innerText(), /Série de travail/);
       assert.deepStrictEqual(
-        (await page.locator('#modal-overlay .picker-option__label').allInnerTexts()).slice(0, 5),
-        ['Par défaut', 'Aucun', '0:30', '0:45', '1:00']
+        (await page.locator('#modal-overlay .picker-option__label').allInnerTexts()).slice(0, 4),
+        ['Aucun', '0:30', '0:45', '1:00']
       );
-      assert.match(await page.locator('#modal-overlay .picker-option[aria-checked="true"]').innerText(), /Par défaut/);
+      assert.match(await page.locator('#modal-overlay .picker-option[aria-checked="true"]').innerText(), /Aucun/);
       await shot(h, 'fiche-apropos-repos-choix');
       await page.locator('#modal-overlay .picker-option', { hasText: '2:00' }).click();
       await page.waitForFunction(() => document.getElementById('ex-rest-value-work')?.textContent === '2:00');
@@ -435,16 +436,21 @@ module.exports = [
         'le focus revient sur le bouton'
       );
 
+      // Échauffement : une durée, puis « Aucun » la retire
+      await page.click('[data-action="fiche-rest"][data-kind="warmup"]');
+      await page.locator('#modal-overlay .picker-option', { hasText: '0:45' }).click();
+      await page.waitForFunction(() => document.getElementById('ex-rest-value-warmup')?.textContent === '0:45');
+      assert.deepStrictEqual((await h.dbCall('dbGet', 'exercises', BENCH)).rest, { work: 120, warmup: 45 });
       await page.click('[data-action="fiche-rest"][data-kind="warmup"]');
       await page.locator('#modal-overlay .picker-option', { hasText: 'Aucun' }).click();
       await page.waitForFunction(() => document.getElementById('ex-rest-value-warmup')?.textContent === 'Aucun');
-      assert.deepStrictEqual((await h.dbCall('dbGet', 'exercises', BENCH)).rest, { work: 120, warmup: 0 });
+      assert.deepStrictEqual((await h.dbCall('dbGet', 'exercises', BENCH)).rest, { work: 120 });
 
       // Fermer la liste sans choisir ne change rien
       await page.click('[data-action="fiche-rest"][data-kind="drop"]');
       await page.waitForSelector('#modal-overlay .picker-option');
       await page.keyboard.press('Escape');
-      assert.strictEqual(await restValue('drop'), 'Par défaut');
+      assert.strictEqual(await restValue('drop'), 'Aucun');
 
       await shot(h, 'fiche-apropos-rempli-sombre');
       await setTheme(page, 'light');
@@ -458,25 +464,27 @@ module.exports = [
       assert.strictEqual(await page.locator('#ex-fiche-note b').count(), 0);
       assert.deepStrictEqual(
         [await restValue('work'), await restValue('warmup'), await restValue('drop')],
-        ['2:00', 'Aucun', 'Par défaut']
+        ['2:00', 'Aucun', 'Aucun']
       );
 
-      // Revenir au réglage par défaut retire la clé ; une durée hors liste reste proposée
+      // « Aucun » retire la durée (plus rien de réglé : champ retiré) ; une durée
+      // hors liste reste proposée ; un 0 d'avant s'affiche « Aucun »
       await page.click('[data-action="fiche-rest"][data-kind="work"]');
-      await page.locator('#modal-overlay .picker-option', { hasText: 'Par défaut' }).click();
-      await page.waitForFunction(() => document.getElementById('ex-rest-value-work')?.textContent === 'Par défaut');
-      assert.deepStrictEqual((await h.dbCall('dbGet', 'exercises', BENCH)).rest, { warmup: 0 });
+      await page.locator('#modal-overlay .picker-option', { hasText: 'Aucun' }).click();
+      await page.waitForFunction(() => document.getElementById('ex-rest-value-work')?.textContent === 'Aucun');
+      assert.strictEqual((await h.dbCall('dbGet', 'exercises', BENCH)).rest, undefined);
       await page.evaluate(async (id) => {
         const { updateExerciseExtras } = await import('./js/pages/exercice-form.js');
-        await updateExerciseExtras(id, { rest: { warmup: null, drop: 100 } });
+        await updateExerciseExtras(id, { rest: { warmup: 0, drop: 100 } });
       }, BENCH);
       await page.reload();
       await page.waitForSelector('#ex-fiche');
       assert.strictEqual(await restValue('drop'), '1:40');
+      assert.strictEqual(await restValue('warmup'), 'Aucun');
       await page.click('[data-action="fiche-rest"][data-kind="drop"]');
       assert.match(await page.locator('#modal-overlay .picker-option[aria-checked="true"]').innerText(), /1:40/);
       await page.keyboard.press('Escape');
-      assert.deepStrictEqual((await h.dbCall('dbGet', 'exercises', BENCH)).rest, { drop: 100 });
+      assert.deepStrictEqual((await h.dbCall('dbGet', 'exercises', BENCH)).rest, { warmup: 0, drop: 100 });
 
       // La note s'enregistre aussi pendant une séance, et en quittant la fiche
       // avant la fin du délai ; l'effacer retire le champ
@@ -502,7 +510,7 @@ module.exports = [
       const after = await h.dbCall('dbGet', 'exercises', BENCH);
       assert.strictEqual(after.usageCount, 1);
       assert.strictEqual(after.note, 'Pendant la séance');
-      assert.deepStrictEqual(after.rest, { drop: 100 });
+      assert.deepStrictEqual(after.rest, { warmup: 0, drop: 100 });
 
       await gotoFiche(h, BENCH);
       await page.fill('#ex-fiche-note', '   ');

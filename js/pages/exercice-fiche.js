@@ -695,11 +695,14 @@ export default class ExerciceFiche {
     section.hidden = this._instructions.steps.length === 0;
   }
 
-  /** Libellé d'une durée de repos de l'exercice : « 2:00 », « Aucun », « Par défaut ». */
+  /**
+   * Libellé d'une durée de repos de l'exercice : « 2:00 » ou « Aucun ». Sans
+   * durée réglée, aucun repos ne se lance (la durée par défaut du profil n'est
+   * que la valeur proposée quand on ajoute un repos).
+   */
   _restLabel(kind) {
-    const value = this._exercise?.rest?.[kind];
-    if (value === undefined || value === null || !Number.isFinite(Number(value))) return t('exercises.rest_default');
-    return Number(value) > 0 ? formatRest(value) : t('exercises.rest_none');
+    const value = Number(this._exercise?.rest?.[kind]);
+    return Number.isFinite(value) && value > 0 ? formatRest(value) : t('exercises.rest_none');
   }
 
   _restHtml() {
@@ -1169,11 +1172,11 @@ export default class ExerciceFiche {
   /** Choix d'une durée de repos de l'exercice (travail, échauffement, dégressive). */
   _pickRest(kind) {
     if (!REST_KINDS.includes(kind) || !this._exercise) return;
-    const stored  = this._exercise.rest?.[kind];
-    const hasOwn  = stored !== undefined && stored !== null && Number.isFinite(Number(stored));
-    const current = hasOwn ? String(Math.round(Number(stored))) : 'default';
+    const stored  = Number(this._exercise.rest?.[kind]);
+    const hasOwn  = Number.isFinite(stored) && stored > 0;
+    const current = hasOwn ? String(Math.round(stored)) : 'none';
     // Une durée posée ailleurs (écran de séance) et absente de la liste y figure quand même
-    const seconds = [...new Set([...REST_CHOICES, ...(hasOwn && Number(stored) > 0 ? [Math.round(Number(stored))] : [])])]
+    const seconds = [...new Set([...REST_CHOICES, ...(hasOwn ? [Math.round(stored)] : [])])]
       .sort((a, b) => a - b);
     const refocus = () => this.container
       .querySelector(`[data-action="fiche-rest"][data-kind="${kind}"]`)?.focus({ preventScroll: true });
@@ -1181,16 +1184,16 @@ export default class ExerciceFiche {
     openOptionPicker({
       title:   t(REST_LABEL[kind]),
       options: [
-        { value: 'default', label: t('exercises.rest_default') },
-        { value: '0', label: t('exercises.rest_none') },
+        { value: 'none', label: t('exercises.rest_none') },
         ...seconds.map((s) => ({ value: String(s), label: formatRest(s) })),
       ],
       current,
       onCancel: refocus,
       onPick: async (value) => {
         try {
+          // « Aucun » retire la durée : sans durée, pas de repos
           const saved = await updateExerciseExtras(this._id, {
-            rest: { [kind]: value === 'default' ? null : Number(value) },
+            rest: { [kind]: value === 'none' ? null : Number(value) },
           });
           if (this._destroyed) return;
           if (saved) this._exercise = { ...this._exercise, rest: saved.rest };

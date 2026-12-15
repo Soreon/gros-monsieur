@@ -1059,6 +1059,9 @@ module.exports = [
       const { page } = h;
       await h.goto('entrainement');
       await h.dbCall('dbPutSession', pastSession('h1', BENCH, 102.5, 12));
+      // Repos réglé sur le banc : la barre de repos doit être à l'écran à la fin
+      // (sans durée réglée ni ligne de minuteur, aucun repos ne se lance)
+      await h.dbCall('dbPutExercise', { ...(await h.dbCall('dbGet', 'exercises', BENCH)), rest: { work: 90 } });
       await startSession(h, {
         name: 'Cibles tactiles',
         exercises: [

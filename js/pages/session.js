@@ -3824,16 +3824,15 @@ export default class SessionOverlay {
 
   /**
    * Durée de repos (secondes) après une série, selon son type : celle réglée
-   * sur l'exercice (`exercise.rest.{work,warmup,drop}`, 0 = aucun repos), à
-   * défaut le repos par défaut du profil pour une série de travail (normale ou
-   * à l'échec) et aucun repos après un échauffement ou une dégressive — les
-   * valeurs par défaut de Strong.
+   * sur l'exercice (`exercise.rest.{work,warmup,drop}`), sinon AUCUN repos.
+   * Un repos ne se lance que s'il a été demandé (durée de l'exercice, ou ligne
+   * de minuteur de la routine, voir _autoStartRest) : la durée par défaut du
+   * profil n'est que la valeur proposée quand on ajoute un repos.
    */
   _restSecondsFor(ex, set) {
     const kind = set?.type === 'warmup' ? 'warmup' : set?.type === 'drop' ? 'drop' : 'work';
     const own  = this._getExercise(ex.exerciseId)?.rest?.[kind];
-    if (Number.isFinite(own) && own >= 0) return Math.round(own);
-    return kind === 'work' ? this._restDuration : 0;
+    return Number.isFinite(own) && own > 0 ? Math.round(own) : 0;
   }
 
   /** Le repos part-il tout seul à la coche ? (settings.restTimer.autoStart, vrai par défaut) */
@@ -3880,8 +3879,8 @@ export default class SessionOverlay {
 
   /**
    * Fenêtre « Minuteurs de repos » : trois durées (série de travail,
-   * échauffement, dégressive) enregistrées sur l'exercice. Champ vide = valeur
-   * par défaut ; 0 = aucun repos.
+   * échauffement, dégressive) enregistrées sur l'exercice. Champ vide ou 0 =
+   * aucun repos.
    */
   _openRestSettings(ex) {
     const exercise = this._getExercise(ex.exerciseId);
@@ -3889,8 +3888,8 @@ export default class SessionOverlay {
     const own = exercise.rest || {};
 
     const rowsHtml = REST_KINDS.map((kind) => {
-      const value = Number.isFinite(own[kind]) && own[kind] >= 0 ? this._formatRestTime(Math.round(own[kind])) : '';
-      const fallback = kind === 'work' ? this._formatRestTime(this._restDuration) : t('session.rest_none');
+      const value = Number.isFinite(own[kind]) && own[kind] > 0 ? this._formatRestTime(Math.round(own[kind])) : '';
+      const fallback = t('session.rest_none');
       return `
         <label class="session-edit__field session-edit__field--inline">
           <span class="session-edit__label">${escapeHtml(t(`session.rest_kind_${kind}`))}</span>

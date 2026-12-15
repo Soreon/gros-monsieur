@@ -671,9 +671,10 @@ module.exports = [
       });
       const restTime = async () => (await page.locator('#session-rest-time').innerText()).trim();
 
-      // Le bouton « Ajouter une série » annonce le repos des séries de travail
+      // Le bouton « Ajouter une série » annonce le repos des séries de travail,
+      // s'il y en a un : sans durée réglée, rien (pas de repos implicite)
       assert.match(await page.locator('#session-ex-0 .session-add-set').innerText(), /\(1:40\)/);
-      assert.match(await page.locator('#session-ex-1 .session-add-set').innerText(), /\(1:30\)/);
+      assert.doesNotMatch(await page.locator('#session-ex-1 .session-add-set').innerText(), /\(/);
 
       // Échauffement → 0:30, sous la série cochée
       await checkSet(page, 0, 0);
@@ -763,24 +764,29 @@ module.exports = [
       assert.strictEqual((await native('cancel')).length, 1);
       assert.strictEqual(await getTimers(page), null);
 
-      // Exercice sans réglage : repos par défaut du profil après une série de travail, aucun après l'échauffement
+      // Exercice sans réglage ni ligne de minuteur : aucun repos, ni après
+      // l'échauffement ni après une série de travail (la durée par défaut du
+      // profil n'est que la valeur proposée quand on ajoute un repos)
       await checkSet(page, 1, 0);
       assert.strictEqual(await barAfter(), null);
       await checkSet(page, 1, 1);
-      assert.strictEqual((await getTimers(page)).rest.total, 90);
-      assert.deepStrictEqual(await barAfter(), { ex: 'session-sets-1', after: '1' });
+      assert.strictEqual(await barAfter(), null);
+      assert.strictEqual(await getTimers(page), null);
 
       // Une série sans repos cochée pendant un repos : il s'arrête (la série d'après est faite)
+      await checkSet(page, 0, 4);
+      assert.strictEqual((await getTimers(page)).rest.total, 100);
       await rows(page, 1).nth(2).locator('.session-set-row__type').click();
       await page.click('.set-type-menu [data-type="drop"]');
       await checkSet(page, 1, 2);
       assert.strictEqual(await barAfter(), null);
+      assert.strictEqual(await getTimers(page), null);
 
       // Démarrage automatique coupé : rien ne part, le bouton n'annonce plus de durée
       await updateSettings(page, { restTimer: { defaultSeconds: 90, autoStart: false } });
       await page.click('#session-ex-0 [data-action="add-set"]');
       assert.doesNotMatch(await page.locator('#session-ex-0 .session-add-set').innerText(), /\(/);
-      await checkSet(page, 0, 4);
+      await checkSet(page, 0, 5);
       assert.strictEqual(await barAfter(), null);
       assert.strictEqual(await getTimers(page), null);
     },
@@ -806,7 +812,7 @@ module.exports = [
       await page.waitForSelector('#modal-overlay .session-edit');
       const input = (kind) => page.locator(`#modal-overlay [data-rest-kind="${kind}"]`);
       assert.strictEqual(await input('work').inputValue(), '');
-      assert.strictEqual(await input('work').getAttribute('placeholder'), '1:30', 'valeur par défaut du profil');
+      assert.strictEqual(await input('work').getAttribute('placeholder'), 'Aucun', 'pas de repos implicite');
       assert.strictEqual(await input('warmup').getAttribute('placeholder'), 'Aucun');
       assert.strictEqual(await input('drop').getAttribute('placeholder'), 'Aucun');
       await shot(h, 'strong-repos-reglage');
@@ -840,11 +846,11 @@ module.exports = [
       await checkSet(page, 0, 1);
       assert.strictEqual((await getTimers(page)).rest.total, 45);
 
-      // Rouvert : les valeurs enregistrées ; vidé : retour au défaut (champ retiré de l'exercice)
+      // Rouvert : les valeurs enregistrées (0 = aucun : champ vide) ; vidé : champ retiré de l'exercice
       await openExerciseMenu(page, 0);
       await pickChoice(page, 'Minuteurs de repos');
       assert.strictEqual(await input('work').inputValue(), '2:00');
-      assert.strictEqual(await input('drop').inputValue(), '0:00');
+      assert.strictEqual(await input('drop').inputValue(), '');
       for (const kind of ['work', 'warmup', 'drop']) await input(kind).fill('');
       await page.click('#modal-overlay [data-action="rest-settings-save"]');
       await page.waitForFunction(async (id) => {
@@ -1200,6 +1206,8 @@ module.exports = [
       await h.dbCall('dbPutSession', pastSession('p-plank', PLANK, [done(0, 0, 'normal', { duration: 75 })]));
       await h.dbCall('dbPutSession', pastSession('p-run', RUN, [done(0, 0, 'normal', { distance: 12.5, duration: 4500 })]));
       await updateSettings(page, { previousSets: 'all' });
+      // Repos réglé sur le banc : sans durée, aucun repos ne se lance
+      await h.dbCall('dbPutExercise', { ...(await getExercise(h, BENCH)), rest: { work: 90 } });
 
       await startSession(h, {
         name: 'Séance mixte',
@@ -1287,6 +1295,8 @@ module.exports = [
       await page.waitForSelector('#page-container .page');
       await h.dbCall('dbPutSession', pastSession('p-pull', PULLUP, [done(0, 15)]));
       await h.dbCall('dbPutSession', pastSession('p-run', RUN, [done(0, 0, 'normal', { distance: 2.5, duration: 900 })]));
+      // Repos réglé sur les tractions : sans durée, aucun repos ne se lance
+      await h.dbCall('dbPutExercise', { ...(await getExercise(h, PULLUP)), rest: { work: 90 } });
 
       await startSession(h, null);
       assert.match((await page.locator('.session__name').innerText()).trim(), /^(Morning|Midday|Afternoon|Evening|Night) workout$/);
