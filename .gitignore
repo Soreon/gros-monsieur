@@ -3,6 +3,7 @@
 Capture.PNG
 node_modules/
 www/
+dist/
 *.apk
 resources/.tmp*
 

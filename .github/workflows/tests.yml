@@ -1,9 +1,13 @@
 # À chaque push sur master (et sur toute proposition de modification) :
 # contrôle du service worker, puis suite complète des tests navigateur.
 #
-# Ce workflow ne bloque pas la publication : GitHub Pages sert `master` tel quel,
-# indépendamment de lui. Une croix rouge sur le commit signale une régression,
-# elle n'empêche pas la mise en ligne.
+# Sur master, si tout passe, l'appli est publiée sur https://gros-monsieur.pages.dev
+# (Cloudflare Pages, projet « gros-monsieur »). Secrets : CLOUDFLARE_API_TOKEN (jeton
+# de compte « github-actions-gros-monsieur », permission Pages : Edit seulement) et
+# CLOUDFLARE_ACCOUNT_ID.
+#
+# L'ancienne adresse, https://soreon.github.io/gros-monsieur/, n'est pas retenue par
+# les tests : GitHub Pages sert `master` tel quel, indépendamment de ce workflow.
 name: Tests
 
 on:
@@ -44,3 +48,21 @@ jobs:
           path: tests/.out
           if-no-files-found: ignore
           retention-days: 7
+
+  publication:
+    name: Publication sur Cloudflare Pages
+    needs: tests
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm run stage:site
+      - name: Publier dist/
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: npx --yes wrangler@4 pages deploy dist --project-name=gros-monsieur --branch=master --commit-dirty=true
