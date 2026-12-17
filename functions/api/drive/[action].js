@@ -71,7 +71,9 @@ function login(request, env) {
     scope: SCOPE,
     state,
     access_type: 'offline', // demande un jeton de renouvellement…
-    prompt: 'consent',      // …que Google ne redonne pas sans nouvel accord
+    // …que Google ne redonne pas sans nouvel accord ; et laisse choisir le
+    // compte, au lieu de prendre celui du navigateur sans demander.
+    prompt: 'consent select_account',
   }).toString();
   // Lax : le retour de Google est une navigation venue d'un autre site.
   return redirect(url.href, [cookie(STATE_COOKIE, state, STATE_MAX_AGE, 'Lax')]);

@@ -473,6 +473,7 @@ module.exports = [
       assert.strictEqual(url.searchParams.get('scope'), SCOPE);
       assert.strictEqual(url.searchParams.get('redirect_uri'), `${SITE}/api/drive/callback`);
       assert.strictEqual(url.searchParams.get('access_type'), 'offline');
+      assert.strictEqual(url.searchParams.get('prompt'), 'consent select_account');
       assert.strictEqual(url.searchParams.get('state'), login.set[STATE]);
       assert.ok(!login.location.includes('secret-test'));
     },
