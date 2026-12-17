@@ -33,6 +33,7 @@
 
 import { t, tn } from '../i18n.js';
 import { uid, escapeHtml, normalize } from '../utils/helpers.js';
+import { REST_KINDS, NOTE_MAX_LENGTH } from '../utils/set-fields.js';
 import {
   dbGetAllExercises,
   dbGetAllRoutines,
@@ -270,11 +271,7 @@ export async function setExerciseArchived(id, archived) {
 
 // ── Note et préférences (tous les exercices, catalogue compris) ──────────────
 
-/** Types de série qui ont leur durée de repos (clés de `exercise.rest`). */
-export const REST_KINDS = ['work', 'warmup', 'drop'];
-
-/** Longueur maximale de la note d'un exercice. */
-export const NOTE_MAX_LENGTH = 2000;
+export { REST_KINDS, NOTE_MAX_LENGTH };
 
 /** Repos le plus long accepté pour un exercice (secondes). */
 const REST_MAX_SECONDS = 3600;

@@ -43,12 +43,15 @@ const serverState = {
   hits: new Map(),
   /** true : le serveur coupe toute connexion (panne réseau vue du navigateur). */
   down: false,
+  /** true : « /index.html » redirige vers « / », comme Cloudflare Pages. */
+  cleanUrls: false,
 };
 
 function resetServerState() {
   serverState.overrides.clear();
   serverState.hits.clear();
   serverState.down = false;
+  serverState.cleanUrls = false;
 }
 
 /** Normalise 'js/app.js', './js/app.js' ou '/js/app.js' en '/js/app.js'. */
@@ -64,6 +67,11 @@ function startServer() {
       return;
     }
     let rel = decodeURIComponent(req.url.split('?')[0]);
+    if (serverState.cleanUrls && rel === '/index.html') {
+      res.writeHead(308, { Location: '/' });
+      res.end();
+      return;
+    }
     if (rel === '/') rel = '/index.html';
     serverState.hits.set(rel, (serverState.hits.get(rel) || 0) + 1);
 
@@ -225,6 +233,11 @@ async function openApp(browser, baseUrl, opts = {}) {
     /** Coupe (true) ou rétablit (false) le serveur : toute requête échoue comme hors ligne. */
     setServerDown(down) {
       serverState.down = !!down;
+    },
+
+    /** Fait rediriger « /index.html » vers « / », comme Cloudflare Pages. */
+    setCleanUrls(on) {
+      serverState.cleanUrls = !!on;
     },
 
     close: async () => {

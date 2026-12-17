@@ -17,7 +17,7 @@
  */
 
 // @generated-begin precache — bloc écrit par tools/build-sw.mjs (« npm run sw ») : ne pas modifier à la main
-const CACHE_VERSION = 'gm-7b6ea9195ca7';
+const CACHE_VERSION = 'gm-0d309521c1c0';
 const PRECACHE_ASSETS = [
   './assets/fontawesome/css/fa-subset.min.css',
   './assets/fontawesome/webfonts/fa-regular-400.subset.woff2',
@@ -44,7 +44,7 @@ const PRECACHE_ASSETS = [
   './css/reset.css',
   './css/sw-update.css',
   './css/variables.css',
-  './index.html',
+  './',
   './js/app.js',
   './js/back.js',
   './js/components/bottom-nav.js',
@@ -92,10 +92,14 @@ const PRECACHE_ASSETS = [
 
 /** Préfixe commun à toutes les versions du cache de l'appli. */
 const CACHE_PREFIX = 'gm-';
-/** URL absolue de la racine de l'appli (dossier qui contient sw.js). */
+/**
+ * URL absolue de la racine de l'appli (dossier qui contient sw.js), et clé de
+ * cache de la page : toute navigation vers la racine la reçoit. La page est
+ * demandée sous « ./ » et non « ./index.html », que Cloudflare Pages redirige
+ * vers « ./ » : le navigateur refuse pour une navigation une réponse issue
+ * d'une redirection, l'appli ne se rouvrirait plus.
+ */
 const SCOPE_URL = new URL('./', self.location).href;
-/** Clé de cache de la page : toute navigation vers la racine la reçoit. */
-const INDEX_URL = new URL('./index.html', self.location).href;
 
 // ── Installation : pré-cache de la liste générée ───────────────
 // `cache: 'reload'` contourne le cache HTTP du navigateur (GitHub Pages sert
@@ -152,11 +156,12 @@ async function respond(request, url) {
   // dans celui d'une version en cours d'installation).
   const cache = await caches.open(CACHE_VERSION);
 
-  // La racine (« ./ », avec ou sans paramètres : « ./?source=pwa ») est la
-  // page index.html. Les paramètres d'URL sont ignorés partout : le site est
+  // La racine (« ./ », avec ou sans paramètres : « ./?source=pwa ») et
+  // « ./index.html » sont la même page. Les paramètres d'URL sont ignorés partout : le site est
   // statique, ils ne changent jamais le contenu (ni l'en-tête Vary).
-  const isRoot = url.origin + url.pathname === SCOPE_URL;
-  const cached = await cache.match(isRoot ? INDEX_URL : request, { ignoreSearch: true, ignoreVary: true });
+  const path = url.origin + url.pathname;
+  const isRoot = path === SCOPE_URL || path === SCOPE_URL + 'index.html';
+  const cached = await cache.match(isRoot ? SCOPE_URL : request, { ignoreSearch: true, ignoreVary: true });
   if (cached) return cached;
 
   try {
@@ -165,7 +170,7 @@ async function respond(request, url) {
     // Hors ligne et hors cache. Une navigation retombe sur l'appli ; toute
     // autre requête échoue franchement (erreur réseau), comme sans worker.
     if (request.mode === 'navigate') {
-      const index = await cache.match(INDEX_URL);
+      const index = await cache.match(SCOPE_URL);
       if (index) return index;
     }
     return Response.error();

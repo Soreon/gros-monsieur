@@ -2,13 +2,13 @@
  * export.js — Export / Import des données de l'application
  * Gros Monsieur PWA
  *
- * Format d'échange JSON (version 2) :
+ * Format d'échange JSON (version 3) :
  * {
- *   version: 2,
+ *   version: 3,
  *   exportedAt: <timestamp ms>,
  *   profile: { ... },
  *   exercises: [ ...exercices personnalisés uniquement... ],
- *   exerciseStates: [ { id, isArchived, usageCount }, ... ],
+ *   exerciseStates: [ { id, isArchived, usageCount, note?, rest? }, ... ],
  *   routines: [ ... ],
  *   sessions: [ ... ],
  *   measurements: [ ... ]
@@ -16,8 +16,13 @@
  *
  * Les exercices du catalogue de base (isCustom !== true) ne sont pas exportés
  * en entier : ils se rechargent au démarrage. Seul ce que l'utilisateur y a
- * changé l'est, dans `exerciseStates` (archivage, compteur d'utilisation) —
- * et seulement pour les exercices qui s'écartent de l'état d'origine.
+ * changé l'est, dans `exerciseStates` (archivage, compteur d'utilisation, note,
+ * durées de repos) — et seulement pour les exercices qui s'écartent de l'état
+ * d'origine.
+ *
+ * Version 2 : sans `note` ni `rest` dans `exerciseStates`. Toujours
+ * importable ; comme le fichier ne dit rien des notes et des repos des
+ * exercices de base, ceux déjà enregistrés sont laissés tels quels.
  *
  * Version 1 (anciens fichiers) : identique sans `exerciseStates`. Toujours
  * importable ; l'état des exercices de base est alors laissé tel quel.
@@ -50,10 +55,13 @@ import {
   dbTransaction,
 } from '../db.js';
 import { t, tn, getLocale } from '../i18n.js';
-import { normalizeRpe } from './set-fields.js';
+import { normalizeRpe, NOTE_MAX_LENGTH, REST_KINDS } from './set-fields.js';
 
 /** Version courante du format d'export. Incrémenter si la structure change. */
-const EXPORT_VERSION = 2;
+const EXPORT_VERSION = 3;
+
+/** Première version dont `exerciseStates` porte aussi la note et les repos. */
+const EXTRAS_SINCE_VERSION = 3;
 
 /** Champs de premier niveau obligatoires dans un fichier d'import. */
 const REQUIRED_FIELDS = ['version', 'exportedAt', 'exercises', 'routines', 'sessions', 'measurements'];
@@ -186,12 +194,14 @@ async function _buildExportPayload() {
   // Exercices de base : seulement ce que l'utilisateur y a changé, et
   // seulement s'il y a changé quelque chose (l'absence vaut « état d'origine »)
   const exerciseStates = allExercises
-    .filter((ex) => ex.isCustom !== true && (ex.isArchived === true || _usage(ex.usageCount) > 0))
+    .filter((ex) => ex.isCustom !== true)
     .map((ex) => ({
       id: ex.id,
       isArchived: ex.isArchived === true,
       usageCount: _usage(ex.usageCount),
-    }));
+      ..._extras(ex),
+    }))
+    .filter((state) => state.isArchived || state.usageCount > 0 || state.note || state.rest);
 
   return {
     version: EXPORT_VERSION,
@@ -647,6 +657,9 @@ export async function importData({ confirm } = {}) {
     const baseStates = Array.isArray(data.exerciseStates)
       ? new Map(data.exerciseStates.map((s) => [s.id, s]))
       : null;
+    // Note et repos : seulement si le fichier les connaît. Un fichier
+    // version 2 n'en dit rien, il ne doit pas effacer ceux en place.
+    const hasExtras = data.version >= EXTRAS_SINCE_VERSION;
 
     /** Exercices personnalisés renommés (nom déjà pris par le catalogue). */
     const renamed = [];
@@ -677,8 +690,18 @@ export async function importData({ confirm } = {}) {
               const state = baseStates.get(ex.id);
               const isArchived = state?.isArchived === true;
               const usageCount = _usage(state?.usageCount);
-              if ((ex.isArchived === true) !== isArchived || _usage(ex.usageCount) !== usageCount) {
-                cursor.update({ ...ex, isArchived, usageCount });
+              const next = { ...ex, isArchived, usageCount };
+              if (hasExtras) {
+                delete next.note;
+                delete next.rest;
+                Object.assign(next, _extras(state));
+              }
+              if (
+                (ex.isArchived === true) !== isArchived ||
+                _usage(ex.usageCount) !== usageCount ||
+                JSON.stringify([next.note, next.rest]) !== JSON.stringify([ex.note, ex.rest])
+              ) {
+                cursor.update(next);
               }
             }
             cursor.continue();
@@ -857,6 +880,27 @@ function _freeExerciseName(name, taken) {
 /** Compteur d'utilisation normalisé (entier ≥ 0, quelle que soit l'entrée). */
 function _usage(value) {
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : 0;
+}
+
+/**
+ * Note et durées de repos d'un exercice, telles que l'utilisateur les a posées
+ * (voir updateExerciseExtras) : seules les valeurs utilisables sont gardées,
+ * un champ vide est absent du résultat.
+ * @param {{ note?: any, rest?: any }|undefined} source - exercice ou état importé
+ * @returns {{ note?: string, rest?: { work?: number, warmup?: number, drop?: number } }}
+ */
+function _extras(source) {
+  const extras = {};
+  const note = typeof source?.note === 'string' ? source.note.trim().slice(0, NOTE_MAX_LENGTH) : '';
+  if (note) extras.note = note;
+
+  const rest = {};
+  for (const kind of REST_KINDS) {
+    const seconds = source?.rest?.[kind];
+    if (Number.isFinite(seconds) && seconds >= 0) rest[kind] = Math.round(seconds);
+  }
+  if (Object.keys(rest).length > 0) extras.rest = rest;
+  return extras;
 }
 
 /** Vrai si un brouillon de séance en cours existe. */

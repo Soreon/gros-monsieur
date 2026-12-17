@@ -56,6 +56,8 @@
  *       d'échauffement pour une charge de travail (barre × 10, 40/60/80 %)
  *   RPE (`set.rpe`, effort ressenti de 1 à 10) : RPE_VALUES (choix proposés),
  *   normalizeRpe(value) → number|null, formatRpe(set) → « @8 » ou ''
+ *   REST_KINDS, NOTE_MAX_LENGTH : réglages portés par l'exercice lui-même
+ *       (`exercise.rest`, `exercise.note`)
  *
  * Textes : clés `set.*` des fichiers de langue.
  */
@@ -65,6 +67,12 @@ import { formatNumber } from './helpers.js';
 
 /** Champs chiffrés qu'une série peut porter. */
 export const SET_FIELDS = ['weight', 'reps', 'duration', 'distance'];
+
+/** Types de série qui ont leur durée de repos (clés de `exercise.rest`). */
+export const REST_KINDS = ['work', 'warmup', 'drop'];
+
+/** Longueur maximale de la note d'un exercice (`exercise.note`). */
+export const NOTE_MAX_LENGTH = 2000;
 
 /** Catégorie → mode de saisie. Toute autre valeur vaut 'weight'. */
 const MODES = {

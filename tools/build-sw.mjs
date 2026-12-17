@@ -2,7 +2,7 @@
  * build-sw.mjs — Régénère dans sw.js la liste des fichiers à pré-cacher et la
  * version du cache.
  *
- * POURQUOI : l'appli est servie telle quelle par GitHub Pages, sans build. La
+ * POURQUOI : l'appli est servie telle quelle, sans build. La
  * liste et le numéro de version étaient tenus à la main : un oubli donnait un
  * fichier absent hors ligne, ou une appli à moitié périmée. Ici la liste vient
  * de l'arborescence et la version d'une empreinte du contenu : elle ne change
@@ -162,7 +162,8 @@ function buildBlock(files, version) {
     `${BEGIN} — bloc écrit par tools/build-sw.mjs (« npm run sw ») : ne pas modifier à la main`,
     `const CACHE_VERSION = '${version}';`,
     'const PRECACHE_ASSETS = [',
-    ...files.map((rel) => `  './${rel}',`),
+    // La page se demande par la racine : voir SCOPE_URL dans sw.js
+    ...files.map((rel) => `  './${rel === 'index.html' ? '' : rel}',`),
     '];',
     END,
   ].join('\n');

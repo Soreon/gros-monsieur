@@ -14,7 +14,7 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const SW_SOURCE = read('sw.js');
 const VERSION = SW_SOURCE.match(/const CACHE_VERSION = '([^']+)'/)[1];
-const PRECACHE = [...SW_SOURCE.match(/const PRECACHE_ASSETS = \[([\s\S]*?)\];/)[1].matchAll(/'\.\/([^']+)'/g)]
+const PRECACHE = [...SW_SOURCE.match(/const PRECACHE_ASSETS = \[([\s\S]*?)\];/)[1].matchAll(/'\.\/([^']*)'/g)]
   .map((m) => m[1])
   .sort();
 const V2 = 'gm-test-v2';
@@ -163,6 +163,30 @@ module.exports = [
       assert.strictEqual(outcome, 'erreur réseau');
       await page.waitForTimeout(200);
       h.errors.length = 0;
+    },
+  },
+
+  {
+    name: 'hébergeur qui redirige /index.html vers / (Cloudflare Pages) : relance en ligne et hors ligne',
+    options,
+    async run(h) {
+      const { page } = h;
+      h.setCleanUrls(true);
+      await h.goto('profil');
+      await waitControlled(page);
+
+      // Une réponse issue d'une redirection ne peut pas servir une navigation :
+      // gardée telle quelle en cache, elle empêcherait l'appli de se rouvrir.
+      await page.reload();
+      await page.waitForSelector('#page-container .page');
+
+      await h.context.setOffline(true);
+      h.setServerDown(true);
+      await page.reload();
+      await page.waitForSelector('#page-container .page');
+      await page.goto(h.url + 'index.html#mesurer');
+      await page.waitForSelector('#page-container .page');
+      assert.deepStrictEqual(h.errors, []);
     },
   },
 

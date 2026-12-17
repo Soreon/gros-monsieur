@@ -80,7 +80,7 @@ const ROUTINE = { id: 'rt_test', name: 'Routine sauvegardée', exercises: [], cr
 const SESSION = { id: 'se_test', name: 'Séance sauvegardée', startedAt: 1000, endedAt: 2000, exercises: [] };
 const MEASURE = { id: 'me_test', type: 'weight', value: 80, date: 1000 };
 
-/** Jeu de données : 1 perso, 1 routine, 1 séance, 1 mesure, 2 exercices de base modifiés. */
+/** Jeu de données : 1 perso, 1 routine, 1 séance, 1 mesure, 4 exercices de base modifiés. */
 async function seed(h) {
   await h.dbCall('dbPutExercise', CUSTOM);
   await h.dbCall('dbPutRoutine', ROUTINE);
@@ -90,11 +90,16 @@ async function seed(h) {
   await h.dbCall('dbPutExercise', { ...squat, isArchived: true, usageCount: 7 });
   const front = await baseExercise(h, 'ex_front_squat_barbell');
   await h.dbCall('dbPutExercise', { ...front, usageCount: 3 });
+  // Jamais utilisés, mais annotés par l'utilisateur : à sauvegarder aussi
+  const curl = await baseExercise(h, 'ex_bicep_curl_barbell');
+  await h.dbCall('dbPutExercise', { ...curl, note: 'Barre droite' });
+  const legPress = await baseExercise(h, 'ex_leg_press_machine');
+  await h.dbCall('dbPutExercise', { ...legPress, rest: { work: 120, drop: 0 } });
 }
 
 module.exports = [
   {
-    name: 'export navigateur : fichier téléchargé, format v2, date du dernier export',
+    name: 'export navigateur : fichier téléchargé, format v3, date du dernier export',
     async run(h) {
       await h.goto('profil');
       await seed(h);
@@ -108,12 +113,14 @@ module.exports = [
       assert.strictEqual(result.fileName, fileName);
       assert.ok(result.message.includes(fileName), 'le message nomme le fichier');
 
-      assert.strictEqual(data.version, 2);
+      assert.strictEqual(data.version, 3);
       assert.deepStrictEqual(data.exercises.map((e) => e.id), [CUSTOM.id], 'seuls les exercices perso sont exportés en entier');
       assert.deepStrictEqual(
         data.exerciseStates.sort((a, b) => a.id.localeCompare(b.id)),
         [
+          { id: 'ex_bicep_curl_barbell', isArchived: false, usageCount: 0, note: 'Barre droite' },
           { id: 'ex_front_squat_barbell', isArchived: false, usageCount: 3 },
+          { id: 'ex_leg_press_machine', isArchived: false, usageCount: 0, rest: { work: 120, drop: 0 } },
           { id: 'ex_squat_barbell', isArchived: true, usageCount: 7 },
         ],
         'état des seuls exercices de base modifiés'
@@ -142,7 +149,13 @@ module.exports = [
       const squat = await baseExercise(h, 'ex_squat_barbell');
       await h.dbCall('dbPutExercise', { ...squat, isArchived: false, usageCount: 0 });
       const bench = await baseExercise(h, 'ex_bench_press_barbell');
-      await h.dbCall('dbPutExercise', { ...bench, isArchived: true, usageCount: 5 });
+      await h.dbCall('dbPutExercise', {
+        ...bench, isArchived: true, usageCount: 5, note: 'Note à effacer', rest: { work: 60 },
+      });
+      const { note: _n, ...curl } = await baseExercise(h, 'ex_bicep_curl_barbell');
+      await h.dbCall('dbPutExercise', curl);
+      const legPress = await baseExercise(h, 'ex_leg_press_machine');
+      await h.dbCall('dbPutExercise', { ...legPress, rest: { warmup: 30 } });
       await h.dbCall('dbPutExercise', { ...CUSTOM, id: 'ex_test_autre', name: 'Autre perso' });
       await h.dbCall('dbClearRoutines');
       await h.dbCall('dbPutRoutine', { ...ROUTINE, id: 'rt_autre', name: 'À écraser' });
@@ -157,7 +170,7 @@ module.exports = [
 
       // Ce que la confirmation injectée a reçu
       assert.strictEqual(info.exportedAt, data.exportedAt);
-      assert.strictEqual(info.version, 2);
+      assert.strictEqual(info.version, 3);
       assert.strictEqual(typeof info.dateLabel, 'string');
       assert.deepStrictEqual(
         [info.sessions, info.routines, info.measurements, info.exercises],
@@ -173,6 +186,10 @@ module.exports = [
       assert.strictEqual(byId('ex_front_squat_barbell').usageCount, 3);
       assert.strictEqual(byId('ex_bench_press_barbell').isArchived, false, 'absent de l\'export : retour à l\'état d\'origine');
       assert.strictEqual(byId('ex_bench_press_barbell').usageCount, 0);
+      assert.ok(!('note' in byId('ex_bench_press_barbell')), 'note absente de l\'export : retirée');
+      assert.ok(!('rest' in byId('ex_bench_press_barbell')), 'repos absent de l\'export : retiré');
+      assert.strictEqual(byId('ex_bicep_curl_barbell').note, 'Barre droite', 'note restaurée');
+      assert.deepStrictEqual(byId('ex_leg_press_machine').rest, { work: 120, drop: 0 }, 'repos restaurés');
       assert.strictEqual(byId('ex_squat_barbell').name, squat.name, 'le reste de la fiche de base est intact');
       assert.ok(all.length > 50, 'le catalogue de base est toujours là');
 
@@ -249,6 +266,32 @@ module.exports = [
       await h.page.evaluate(() => localStorage.removeItem('gm-active-session'));
       const { result: after } = await importJson(h, null);
       assert.strictEqual(after.code, 'no_file');
+    },
+  },
+
+  {
+    name: 'import d\'un fichier version 2 : notes et repos des exercices de base conservés',
+    async run(h) {
+      await h.goto('profil');
+      const squat = await baseExercise(h, 'ex_squat_barbell');
+      await h.dbCall('dbPutExercise', { ...squat, note: 'Cale sous les talons', rest: { work: 180 } });
+
+      const { result } = await importJson(h, {
+        version: 2,
+        exportedAt: 1700000000000,
+        profile: null,
+        exercises: [],
+        exerciseStates: [{ id: 'ex_squat_barbell', isArchived: false, usageCount: 9 }],
+        routines: [],
+        sessions: [],
+        measurements: [],
+      });
+
+      assert.strictEqual(result.code, 'ok', result.message);
+      const after = await baseExercise(h, 'ex_squat_barbell');
+      assert.strictEqual(after.usageCount, 9, 'état du fichier appliqué');
+      assert.strictEqual(after.note, 'Cale sous les talons', 'le fichier n\'en dit rien : note gardée');
+      assert.deepStrictEqual(after.rest, { work: 180 });
     },
   },
 
@@ -367,8 +410,8 @@ module.exports = [
       assert.match(saved[0].fileName, /^gros-monsieur-\d{4}-\d{2}-\d{2}\.json$/);
       assert.strictEqual(saved[0].mimeType, 'application/json');
       const payload = JSON.parse(saved[0].text);
-      assert.strictEqual(payload.version, 2);
-      assert.strictEqual(payload.exerciseStates.length, 2);
+      assert.strictEqual(payload.version, 3);
+      assert.strictEqual(payload.exerciseStates.length, 4);
       assert.strictEqual(await exp(h.page, 'getLastExportTime'), payload.exportedAt);
 
       // Sélecteur de documents fermé : annulé, la date du dernier export ne bouge pas
@@ -458,7 +501,7 @@ module.exports = [
       assert.match(sent[0].name, /^gros-monsieur-\d{4}-\d{2}-\d{2}\.json$/);
       assert.strictEqual(sent[0].type, 'application/json');
       const payload = JSON.parse(sent[0].text);
-      assert.strictEqual(payload.version, 2);
+      assert.strictEqual(payload.version, 3);
       assert.strictEqual(await exp(h.page, 'getLastExportTime'), payload.exportedAt);
 
       // Feuille fermée sans choisir : annulé, la date ne bouge pas
