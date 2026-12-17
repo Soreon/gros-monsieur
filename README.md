@@ -2,7 +2,7 @@
 
 Application PWA de suivi d'entraînement fitness et musculation.
 
-**Demo :** [soreon.github.io/gros-monsieur](https://soreon.github.io/gros-monsieur/)
+**Appli :** [gros-monsieur.pages.dev](https://gros-monsieur.pages.dev/)
 
 ---
 
@@ -14,7 +14,7 @@ Application PWA de suivi d'entraînement fitness et musculation.
 - **Historique** — séances groupées par mois, vue détail, suppression
 - **Mesures corporelles** — suivi du poids et de 13 mensurations avec historique
 - **Tableau de bord** — widgets personnalisables (entraînements/semaine, progression exercice, calories, mesures)
-- **Paramètres** — thème clair/sombre/automatique, couleur d'accent, langue (FR/EN), export/import JSON, import des séances de l'app Strong (CSV)
+- **Paramètres** — thème clair/sombre/automatique, couleur d'accent, langue (FR/EN), export/import JSON, import des séances de l'app Strong (CSV), sauvegarde automatique sur Google Drive
 
 ## Stack technique
 
@@ -48,6 +48,7 @@ Application PWA de suivi d'entraînement fitness et musculation.
 │   ├── data/             — exercises-seed.js, locales/fr.js et en.js
 │   ├── pages/            — profil, historique, entrainement, session, exercices, mesurer
 │   └── utils/            — helpers.js, export.js, chart.js (graphiques SVG), strong-import.js
+├── functions/api/drive/  — connexion à Google Drive (fonctions Cloudflare Pages)
 ├── assets/               — icônes, Font Awesome (sous-ensemble chargé + fichiers d'origine)
 ├── tools/
 │   ├── build-sw.mjs            — régénère le pré-cache et la version dans sw.js
@@ -88,8 +89,10 @@ voir `tests/sw.test.cjs`, qui simule aussi une publication (`h.serve`) et une pa
 
 ## Déploiement
 
-GitHub Pages sert la branche `master` telle quelle : il n'y a pas d'étape de build, tout fichier généré
-doit être committé.
+Chaque push sur `master` lance les tests (`.github/workflows/tests.yml`) puis, s'ils passent, publie
+`dist/` (`npm run stage:site`) et `functions/` sur Cloudflare Pages. L'ancienne adresse,
+soreon.github.io/gros-monsieur, est encore servie par GitHub Pages, sans la sauvegarde Drive. Il n'y a
+pas d'étape de build : tout fichier généré doit être committé.
 
 Avant de pousser, après toute modification de l'appli (`index.html`, `manifest.json`, `css/`, `js/`, `assets/`) :
 
@@ -115,8 +118,25 @@ par un nouvel APK.
 
 ## Données
 
-Toutes les données sont stockées localement dans IndexedDB (aucun serveur, aucun compte).
-Export/import JSON disponible depuis les paramètres.
+Toutes les données sont stockées localement dans IndexedDB (aucun compte, aucune donnée sur un serveur à
+nous). Export/import JSON disponible depuis les paramètres.
+
+### Sauvegarde sur Google Drive
+
+Facultative. Après connexion, l'appli envoie elle-même une sauvegarde au format de l'export JSON dans un
+dossier « Gros Monsieur » du Drive de l'utilisateur (`js/utils/drive-backup.js`). Les fonctions de
+`functions/api/drive/` ne font que renouveler la connexion.
+
+Configuration, déjà faite pour l'adresse ci-dessus :
+
+1. Projet Google Cloud `gros-monsieur` : API Drive activée, accès `drive.file`, écran de consentement
+   « En production » (en mode test, la connexion expire au bout de 7 jours), client OAuth « Application
+   Web » avec l'URI de redirection `https://gros-monsieur.pages.dev/api/drive/callback`.
+2. Secrets du projet Cloudflare Pages : `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` et
+   `DRIVE_COOKIE_KEY` (32 octets aléatoires en base64 ; la changer déconnecte tout le monde).
+
+Un secret modifié n'est pris en compte qu'à la publication suivante. Sans ces secrets, la sauvegarde Drive
+n'apparaît pas dans l'appli.
 
 ## Crédits
 
