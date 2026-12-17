@@ -10,6 +10,9 @@
   "theme_color": "#110e0b",
   "lang": "fr",
   "categories": ["health", "fitness", "sports"],
+  "related_applications": [
+    { "platform": "webapp", "url": "https://gros-monsieur.pages.dev/manifest.json" }
+  ],
   "icons": [
     {
       "src": "./assets/icons/icon-192.png",

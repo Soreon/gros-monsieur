@@ -91,8 +91,10 @@ voir `tests/sw.test.cjs`, qui simule aussi une publication (`h.serve`) et une pa
 
 Chaque push sur `master` lance les tests (`.github/workflows/tests.yml`) puis, s'ils passent, publie
 `dist/` (`npm run stage:site`) et `functions/` sur Cloudflare Pages. L'ancienne adresse,
-soreon.github.io/gros-monsieur, est encore servie par GitHub Pages, sans la sauvegarde Drive. Il n'y a
-pas d'étape de build : tout fichier généré doit être committé.
+soreon.github.io/gros-monsieur, est encore servie par GitHub Pages, sans la sauvegarde Drive : elle propose
+de transférer les données à la nouvelle, qui les reçoit dans le lien d'ouverture
+(`js/utils/transfer.js`). Ne pas la couper tant que tout le monde n'a pas déménagé. Il n'y a pas d'étape de
+build : tout fichier généré doit être committé.
 
 Avant de pousser, après toute modification de l'appli (`index.html`, `manifest.json`, `css/`, `js/`, `assets/`) :
 

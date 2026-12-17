@@ -21,6 +21,7 @@ import { initDB, dbGetProfile } from './db.js';
 import { initInstallPrompt } from './install.js';
 import { captureSharedText } from './utils/shared-text.js';
 import { captureDriveReturn, initDriveBackup } from './utils/drive-backup.js';
+import { captureTransfer, isOldAddress } from './utils/transfer.js';
 import { escapeHtml } from './utils/helpers.js';
 import SessionOverlay from './pages/session.js';
 
@@ -42,6 +43,9 @@ async function requestPersistentStorage() {
 
 // ── Bootstrap ─────────────────────────────────────────────────
 async function init() {
+  // 1b. Données envoyées par l'ancienne adresse (avant i18n : la langue en vient)
+  const transfer = captureTransfer();
+
   // 2. i18n
   const savedLocale = localStorage.getItem('gm-locale') || 'fr';
   await initI18n(savedLocale);
@@ -101,7 +105,16 @@ async function init() {
   }
 
   // 8. Invite d'installation (les traductions sont chargées : le bandeau peut s'afficher)
-  initInstallPrompt();
+  // Pas à l'ancienne adresse : l'appli a déménagé, c'est la nouvelle qu'il faut installer.
+  if (!isOldAddress()) initInstallPrompt();
+
+  // 9. Déménagement vers gros-monsieur.pages.dev : envoi, réception, fin
+  if (isOldAddress() || transfer !== null || sessionStorage.getItem('gm-transfer-received') !== null) {
+    import('./components/move-dialogs.js')
+      .then(m => isOldAddress() ? m.showMoveNotice()
+        : transfer !== null ? m.handleTransfer(transfer) : m.showTransferDone())
+      .catch(err => console.warn('[App] Déménagement :', err));
+  }
 
   // 7. Service Worker — enregistrement, détection des mises à jour et bandeau
   // « Nouvelle version disponible » : tout est dans sw-update.js (sans effet
