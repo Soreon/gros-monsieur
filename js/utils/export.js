@@ -144,7 +144,7 @@ export function exportData({ share = false } = {}) {
 
 async function _exportData(share) {
   try {
-    const payload = await _buildExportPayload();
+    const payload = await buildBackupPayload();
     const json = JSON.stringify(payload, null, 2);
 
     const saved = await _saveTextFile({
@@ -157,7 +157,7 @@ async function _exportData(share) {
       return _result('cancelled', t('export.export_cancelled'));
     }
 
-    _rememberExport(payload.exportedAt);
+    rememberExport(payload.exportedAt);
     return _result('ok', t('export.export_done', { file: saved.fileName }), { fileName: saved.fileName });
   } catch (err) {
     console.error('[export.js] Erreur lors de l\'export :', err);
@@ -179,7 +179,7 @@ export function getLastExportTime() {
 }
 
 /** Collecte les données depuis IndexedDB et construit l'objet d'export. */
-async function _buildExportPayload() {
+export async function buildBackupPayload() {
   const [profile, allExercises, routines, sessions, measurements] = await Promise.all([
     dbGetProfile(),
     dbGetAllExercises(),
@@ -290,7 +290,8 @@ function _downloadViaLink(text, fileName, mimeType) {
   }, 0);
 }
 
-function _rememberExport(timestamp) {
+/** Mémorise la date d'une sauvegarde réussie (fichier ou Drive) : voir getLastExportTime. */
+export function rememberExport(timestamp) {
   try {
     localStorage.setItem(LAST_EXPORT_KEY, String(timestamp));
   } catch {
@@ -575,10 +576,30 @@ export async function importData({ confirm } = {}) {
     return _result('no_file', t('export.no_file'));
   }
 
+  let text;
+  try {
+    text = await _readFileAsText(file);
+  } catch {
+    return _result('invalid', t('export.invalid_json'));
+  }
+  return importText(text, { confirm });
+}
+
+/**
+ * Étapes 3 à 6 de {@link importData}, pour un contenu déjà lu (sauvegarde
+ * téléchargée depuis Drive). Mêmes options et mêmes codes de résultat.
+ * @param {string} text - contenu JSON d'un export
+ * @param {Object} [options] - voir importData
+ * @returns {Promise<ImportResult>} ne rejette jamais
+ */
+export async function importText(text, { confirm } = {}) {
+  if (_hasSessionDraft()) {
+    return _result('session_active', t('export.import_session_active'));
+  }
+
   // 3. Lecture et validation
   let data;
   try {
-    const text = await _readFileAsText(file);
     data = JSON.parse(text);
   } catch {
     return _result('invalid', t('export.invalid_json'));

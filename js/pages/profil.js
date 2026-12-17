@@ -40,6 +40,10 @@ import { setTheme, getThemePref, applyAccent, getAccentPref, supportsSystemAccen
 import {
   exportData, importData, getLastExportTime, exportCsv, exportMeasurementsCsv, canShareBackup,
 } from '../utils/export.js';
+import {
+  getDriveState, isDriveAvailable, connectDrive, disconnectDrive, backupToDrive,
+} from '../utils/drive-backup.js';
+import { confirmImport, driveErrorMessage, restoreFromDrive } from '../components/backup-dialogs.js';
 import { pickCsvFile, parseStrongCsv, suggestMatches, runImport } from '../utils/strong-import.js';
 import { openModal, closeModal } from '../components/modal.js';
 import { showToast } from '../components/toast.js';
@@ -130,6 +134,9 @@ const REST_MAX_SECONDS = 30 * 60;
  * séances ont été faites depuis).
  */
 const BACKUP_REMINDER_DAYS = 30;
+
+/** Même rappel quand Google Drive est connecté : la sauvegarde devrait être récente. */
+const DRIVE_REMINDER_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Durée d'affichage du message « Widget retiré — Annuler ». */
@@ -239,6 +246,10 @@ export default class ProfilPage {
     // Le profil peut être modifié ailleurs pendant que la page est affichée
     // (écran de séance par-dessus) : on suit ses changements.
     this._onProfileChanged = (e) => this._handleProfileChanged(e);
+    this._onDriveChanged = () => {
+      this._refreshDrive();
+      this._refreshBackupInfo();
+    };
   }
 
   // ===========================================================================
@@ -276,6 +287,7 @@ export default class ProfilPage {
     }
     this._handlers = {};
     document.removeEventListener('profile-changed', this._onProfileChanged);
+    document.removeEventListener('drive-backup-changed', this._onDriveChanged);
 
     this._dismissUndoToast?.();
     this._exercisePicker?.close();
@@ -366,6 +378,7 @@ export default class ProfilPage {
       this.container.addEventListener(event, handler);
     }
     document.addEventListener('profile-changed', this._onProfileChanged);
+    document.addEventListener('drive-backup-changed', this._onDriveChanged);
   }
 
   _handleClick(e) {
@@ -398,6 +411,12 @@ export default class ProfilPage {
       // ── Les deux vues (bouton des paramètres et rappel du tableau de bord) ──
       case 'export-data':         this._exportData(); break;
       case 'share-data':          this._exportData({ share: true }); break;
+
+      // ── Google Drive ──
+      case 'drive-connect':       connectDrive(); break;
+      case 'drive-backup':        this._backupToDrive(el); break;
+      case 'drive-restore':       this._restoreFromDrive(); break;
+      case 'drive-disconnect':    this._disconnectDrive(); break;
     }
   }
 
@@ -587,15 +606,21 @@ export default class ProfilPage {
    * plus de BACKUP_REMINDER_DAYS jours (ou jamais). Pas de rappel si aucune
    * séance n'a été faite depuis le dernier export (partir en vacances ne
    * doit pas déclencher d'alerte).
-   * @returns {{ last: number|null, overdue: boolean, message: string }}
+   * Avec Google Drive, la sauvegarde est censée se faire seule : une connexion
+   * perdue est signalée tout de suite, des échecs répétés plus tôt.
+   * @returns {{ last: number|null, overdue: boolean, message: string, driveLost?: boolean }}
    */
   _backupState() {
     const last = getLastExportTime();
     if (this._sessions.length === 0) return { last, overdue: false, message: '' };
+    const drive = getDriveState();
+    if (drive.error === 'disconnected') {
+      return { last, overdue: true, message: driveErrorMessage('disconnected'), driveLost: true };
+    }
     if (last === null) return { last, overdue: true, message: t('profile.backup_never') };
 
     const elapsed = Date.now() - last;
-    if (elapsed <= BACKUP_REMINDER_DAYS * DAY_MS) return { last, overdue: false, message: '' };
+    if (elapsed <= (drive.connected ? DRIVE_REMINDER_DAYS : BACKUP_REMINDER_DAYS) * DAY_MS) return { last, overdue: false, message: '' };
     const newest = this._sessions.reduce((max, s) => Math.max(max, Number(s?.startTime) || 0), 0);
     if (newest <= last) return { last, overdue: false, message: '' };
     return { last, overdue: true, message: tn('profile.backup_overdue', Math.floor(elapsed / DAY_MS)) };
@@ -603,17 +628,20 @@ export default class ProfilPage {
 
   /** Bandeau discret du tableau de bord (rien si la sauvegarde est récente). */
   _backupReminderHtml() {
-    const { overdue, message } = this._backupState();
+    const { overdue, message, driveLost } = this._backupState();
     if (!overdue) return '';
     // Sur téléphone, le bouton ouvre la feuille de partage : un geste pour
     // mettre la sauvegarde sur Drive (sinon, simple téléchargement du fichier).
     const share = canShareBackup();
+    const [action, label] = driveLost
+      ? ['drive-connect', 'drive.reconnect_short']
+      : share ? ['share-data', 'settings.share_data_short'] : ['export-data', 'action.export'];
     return `
       <div class="backup-reminder" data-role="backup-reminder">
         <i class="fa-solid fa-triangle-exclamation backup-reminder__icon" aria-hidden="true"></i>
         <p class="backup-reminder__text">${escapeHtml(message)}</p>
-        <button type="button" class="btn btn--secondary backup-reminder__btn" data-action="${share ? 'share-data' : 'export-data'}">
-          ${escapeHtml(t(share ? 'settings.share_data_short' : 'action.export'))}
+        <button type="button" class="btn btn--secondary backup-reminder__btn" data-action="${action}">
+          ${escapeHtml(t(label))}
         </button>
       </div>`;
   }
@@ -631,7 +659,78 @@ export default class ProfilPage {
         <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
         <span>${escapeHtml(message)}</span>
       </p>` : ''}
-      <p class="settings-row__sub">${escapeHtml(t('settings.backup_hint'))}</p>`;
+      ${getDriveState().connected ? '' : `<p class="settings-row__sub">${escapeHtml(t('settings.backup_hint'))}</p>`}`;
+  }
+
+  /** Bloc Google Drive de la section Données (rempli par _refreshDrive). */
+  _driveHtml() {
+    const { connected, email, lastBackup, error } = getDriveState();
+    const button = (action, icon, label) => `
+      <button type="button" class="btn btn--secondary settings-action" data-action="${action}">
+        <i class="${icon}" aria-hidden="true"></i>
+        <span>${escapeHtml(t(label))}</span>
+      </button>`;
+    const warning = error && error !== 'offline' ? `
+      <p class="settings-backup__warning" data-role="drive-warning">
+        <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
+        <span>${escapeHtml(driveErrorMessage(error))}</span>
+      </p>` : '';
+
+    if (!connected) {
+      return `
+        <p class="settings-row__label">${escapeHtml(t('drive.title'))}</p>
+        ${warning}
+        <p class="settings-row__sub">${escapeHtml(t('drive.hint'))}</p>
+        ${button('drive-connect', 'fa-solid fa-arrow-up-from-bracket', error ? 'drive.reconnect' : 'drive.connect')}
+        ${error ? button('drive-disconnect', 'fa-solid fa-xmark', 'drive.forget') : ''}
+        <a class="settings-row__sub settings-link" href="./confidentialite" target="_blank" rel="noopener">${escapeHtml(t('drive.privacy'))}</a>`;
+    }
+    const last = lastBackup === null
+      ? t('drive.last_never')
+      : t('drive.last', { date: formatDate(lastBackup, { weekday: undefined, hour: '2-digit', minute: '2-digit' }) });
+    return `
+      <p class="settings-row__label">${escapeHtml(t('drive.title'))}</p>
+      <p class="settings-row__sub" data-role="drive-status">${[email, last].filter(Boolean).map(escapeHtml).join('<br>')}</p>
+      ${warning}
+      ${button('drive-backup', 'fa-solid fa-arrow-up-from-bracket', 'drive.backup_now')}
+      ${button('drive-restore', 'fa-solid fa-file-import', 'drive.restore')}
+      ${button('drive-disconnect', 'fa-solid fa-xmark', 'drive.disconnect')}`;
+  }
+
+  /** Remplit le bloc Google Drive, ou le laisse caché si la connexion n'existe pas ici. */
+  async _refreshDrive() {
+    const available = await isDriveAvailable();
+    if (this._destroyed || this._view !== 'settings') return;
+    const el = this.container.querySelector('[data-role="drive"]');
+    if (!el) return;
+    el.hidden = !available;
+    if (available) el.innerHTML = this._driveHtml();
+  }
+
+  async _backupToDrive(button) {
+    button.disabled = true;
+    const { code } = await backupToDrive({ force: true });
+    button.disabled = false;
+    if (code === 'ok') showToast(t('drive.backup_done'), 'success');
+    else if (code === 'empty') showToast(t('drive.backup_empty'), 'info');
+    else alertDialog({ title: t('drive.title'), message: driveErrorMessage(code) });
+  }
+
+  async _restoreFromDrive() {
+    const message = await restoreFromDrive();
+    if (message === null || this._destroyed) return;
+    await this._reloadAfterImport();
+    showToast(message, 'success', { duration: 5000 });
+  }
+
+  async _disconnectDrive() {
+    // Connexion déjà perdue : il ne reste qu'à effacer le rappel.
+    const confirmed = !getDriveState().connected || await confirmDialog({
+      title: t('drive.disconnect_title'),
+      message: t('drive.disconnect_message'),
+      confirmLabel: t('drive.disconnect'),
+    });
+    if (confirmed) await disconnectDrive();
   }
 
   /** Met à jour l'affichage de l'état de la sauvegarde dans la vue courante. */
@@ -1276,6 +1375,8 @@ export default class ProfilPage {
         <section class="settings-section">
           <h2 class="settings-section__title">${escapeHtml(t('settings.data'))}</h2>
           <div class="settings-card">
+            <div class="settings-row settings-row--stacked" data-role="drive" hidden></div>
+
             <div class="settings-row settings-row--stacked">
               <div class="settings-backup" data-role="backup-info">
                 ${this._backupInfoHtml()}
@@ -1326,6 +1427,7 @@ export default class ProfilPage {
         </section>
 
       </div>`;
+    this._refreshDrive();
   }
 
   /**
@@ -1611,22 +1713,7 @@ export default class ProfilPage {
   }
 
   async _importData() {
-    const result = await importData({
-      confirm: (info) => confirmDialog({
-        title: t('settings.import_confirm_title'),
-        message: t('settings.import_confirm_message', {
-          date: info.dateLabel,
-          content: [
-            tn('settings.import_sessions', info.sessions),
-            tn('settings.import_routines', info.routines),
-            tn('settings.import_measurements', info.measurements),
-            tn('settings.import_exercises', info.exercises),
-          ].join(', '),
-        }),
-        confirmLabel: t('settings.import_confirm_btn'),
-        danger: true,
-      }),
-    });
+    const result = await importData({ confirm: confirmImport });
 
     switch (result.code) {
       case 'ok':

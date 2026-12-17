@@ -4,7 +4,9 @@
  *
  * Copie uniquement ce que l'appli charge : la liste de pré-cache de sw.js (donc
  * « npm run sw » doit être à jour, ce que la CI vérifie), sw.js lui-même et les
- * captures du manifeste, que Chrome affiche à l'installation. Le reste du dépôt
+ * captures du manifeste, que Chrome affiche à l'installation, plus la page de
+ * confidentialité (demandée par Google pour la connexion à Drive). Le dossier
+ * functions/ est publié à part : wrangler le lit à la racine du dépôt. Le reste du dépôt
  * (tests, projet Android, outils) n'est pas mis en ligne.
  *
  * 404.html : sans ce fichier, Cloudflare Pages répond index.html avec un code
@@ -31,7 +33,7 @@ const manifest = JSON.parse(readFileSync(join(root, 'manifest.json'), 'utf8'));
 const shots = (manifest.screenshots ?? []).map((s) => posix.normalize(s.src));
 
 rmSync(dist, { recursive: true, force: true });
-const all = new Set([...files, ...shots, 'sw.js']);
+const all = new Set([...files, ...shots, 'sw.js', 'confidentialite.html']);
 for (const rel of all) {
   mkdirSync(dirname(join(dist, rel)), { recursive: true });
   copyFileSync(join(root, rel), join(dist, rel)); // un fichier absent arrête le script

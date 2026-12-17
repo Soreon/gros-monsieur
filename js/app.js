@@ -20,6 +20,7 @@ import { BottomNav } from './components/bottom-nav.js';
 import { initDB, dbGetProfile } from './db.js';
 import { initInstallPrompt } from './install.js';
 import { captureSharedText } from './utils/shared-text.js';
+import { captureDriveReturn, initDriveBackup } from './utils/drive-backup.js';
 import { escapeHtml } from './utils/helpers.js';
 import SessionOverlay from './pages/session.js';
 
@@ -66,6 +67,9 @@ async function init() {
   // l'adresse pointe sur l'onglet Entraînement, avant que le routeur ne lise le hash.
   captureSharedText();
 
+  // 4c. Retour de la connexion à Google Drive : même principe, vers le profil.
+  const driveReturn = captureDriveReturn();
+
   // 5. Routeur
   initRouter();
 
@@ -86,6 +90,14 @@ async function init() {
     await sessionOverlay.resumeDraft();
   } catch (err) {
     console.warn('[App] Reprise de séance impossible :', err);
+  }
+
+  // 6c. Sauvegarde automatique sur Google Drive (sans effet si non connecté)
+  initDriveBackup();
+  if (driveReturn) {
+    import('./components/backup-dialogs.js')
+      .then(m => m.handleDriveReturn(driveReturn))
+      .catch(err => console.warn('[App] Suite de la connexion à Drive :', err));
   }
 
   // 8. Invite d'installation (les traductions sont chargées : le bandeau peut s'afficher)

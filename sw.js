@@ -17,7 +17,7 @@
  */
 
 // @generated-begin precache — bloc écrit par tools/build-sw.mjs (« npm run sw ») : ne pas modifier à la main
-const CACHE_VERSION = 'gm-0d309521c1c0';
+const CACHE_VERSION = 'gm-019e328f0ce8';
 const PRECACHE_ASSETS = [
   './assets/fontawesome/css/fa-subset.min.css',
   './assets/fontawesome/webfonts/fa-regular-400.subset.woff2',
@@ -47,6 +47,7 @@ const PRECACHE_ASSETS = [
   './',
   './js/app.js',
   './js/back.js',
+  './js/components/backup-dialogs.js',
   './js/components/bottom-nav.js',
   './js/components/dialog.js',
   './js/components/exercise-picker.js',
@@ -78,6 +79,7 @@ const PRECACHE_ASSETS = [
   './js/sw-update.js',
   './js/theme.js',
   './js/utils/chart.js',
+  './js/utils/drive-backup.js',
   './js/utils/export.js',
   './js/utils/helpers.js',
   './js/utils/set-fields.js',
@@ -147,6 +149,7 @@ self.addEventListener('fetch', event => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.href.startsWith(SCOPE_URL + 'api/')) return; // connexion à Drive : toujours le serveur
 
   event.respondWith(respond(request, url));
 });

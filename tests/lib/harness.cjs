@@ -43,6 +43,8 @@ const serverState = {
   hits: new Map(),
   /** true : le serveur coupe toute connexion (panne réseau vue du navigateur). */
   down: false,
+  /** Réponse de /api/drive/status : la connexion à Drive existe-t-elle ici ? */
+  drive: false,
   /** true : « /index.html » redirige vers « / », comme Cloudflare Pages. */
   cleanUrls: false,
 };
@@ -52,6 +54,7 @@ function resetServerState() {
   serverState.hits.clear();
   serverState.down = false;
   serverState.cleanUrls = false;
+  serverState.drive = false;
 }
 
 /** Normalise 'js/app.js', './js/app.js' ou '/js/app.js' en '/js/app.js'. */
@@ -73,6 +76,12 @@ function startServer() {
       return;
     }
     if (rel === '/') rel = '/index.html';
+    // Fonction Cloudflare absente d'un serveur statique (functions/api/drive).
+    if (rel === '/api/drive/status') {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+      res.end(JSON.stringify({ configured: serverState.drive, connected: false }));
+      return;
+    }
     serverState.hits.set(rel, (serverState.hits.get(rel) || 0) + 1);
 
     const override = serverState.overrides.get(rel);
@@ -238,6 +247,11 @@ async function openApp(browser, baseUrl, opts = {}) {
     /** Fait rediriger « /index.html » vers « / », comme Cloudflare Pages. */
     setCleanUrls(on) {
       serverState.cleanUrls = !!on;
+    },
+
+    /** Rend la connexion à Google Drive disponible (voir tests/drive.test.cjs). */
+    setDriveConfigured(on) {
+      serverState.drive = !!on;
     },
 
     close: async () => {
